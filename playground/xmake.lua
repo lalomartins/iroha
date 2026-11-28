@@ -1,0 +1,5 @@
+target("clockwork-demo")
+    set_kind("binary")
+    set_default(false)
+    add_files("clockwork-demo/**.cpp")
+    add_deps("clockwork")

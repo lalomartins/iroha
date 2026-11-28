@@ -1,0 +1,15 @@
+add_requires("catch2 3.x")
+
+target("clockwork")
+    set_kind("static")
+    add_files("src/**.cpp")
+    add_includedirs("include", {public = true})
+    add_headerfiles("include/(clockwork/**.hpp)")
+
+target("clockwork-tests")
+    set_kind("binary")
+    set_default(false)
+    add_files("tests/**.cpp")
+    add_deps("clockwork")
+    add_packages("catch2")
+    add_tests("default")
