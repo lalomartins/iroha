@@ -2,6 +2,32 @@
     __meta__ = {
         version = "1.0"
     },
+    ["mingw|x86_64"] = {
+        ["catch2 3.x#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "dc36fed211161ad72d6af40a87f5f1e59a69efd9",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v3.16.1"
+        },
+        ["cmake#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "dc36fed211161ad72d6af40a87f5f1e59a69efd9",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "4.3.4"
+        },
+        ["ninja#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "dc36fed211161ad72d6af40a87f5f1e59a69efd9",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v1.13.2"
+        }
+    },
     ["windows|x64"] = {
         ["catch2 3.x#f56260b5"] = {
             repo = {

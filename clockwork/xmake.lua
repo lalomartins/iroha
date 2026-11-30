@@ -2,9 +2,13 @@ add_requires("catch2 3.x")
 
 target("clockwork")
     set_kind("static")
-    add_files("src/**.cpp")
-    add_includedirs("include", {public = true})
-    add_headerfiles("include/(clockwork/**.hpp)")
+    add_files("src/*.cppm", {public = true})
+
+target("clockwork-gallery")
+    set_kind("static")
+    set_default(false)
+    add_files("src/gallery/*.cppm", {public = true})
+    add_deps("clockwork")
 
 target("clockwork-tests")
     set_kind("binary")
