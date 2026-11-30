@@ -5,21 +5,21 @@
 #include <vector>
 #include <QtWidgets>
 
+import clockwork.ui;
 import clockwork.ui.gallery;
+import clockwork.qt;
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
 
-    [[maybe_unused]] auto gallery = clockwork::ui::gallery();
-
     QWidget window;
-    window.resize(320, 240);
-    window.show();
+    window.resize(1024, 720);
     window.setWindowTitle(QApplication::translate("toplevel", "Demo"));
 
-    QPushButton *button = new QPushButton(QApplication::translate("childwidget", "Hello, World"), &window);
-    button->move(100, 100);
-    button->show();
+    auto gallery = clockwork::ui::gallery();
+    auto host = clockwork::qt::Host{window};
+    host.set_root(gallery);
+    window.show();
 
     return app.exec();
 }
