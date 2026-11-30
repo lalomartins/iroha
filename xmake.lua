@@ -6,4 +6,4 @@ add_rules("plugin.compile_commands.autoupdate")
 
 set_policy("package.requires_lock", true)
 
-includes("clockwork", "ogma", "playground")
+includes("clockwork", "clockwork-qt", "ogma", "playground")

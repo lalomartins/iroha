@@ -1,0 +1,18 @@
+add_requires("catch2 3.x")
+add_requires("qt 6.x", {configs = {widgets = true, gui = true, core = true}})
+
+target("clockwork-qt")
+    set_kind("static")
+    add_files("src/**.cpp")
+    add_includedirs("include", {public = true})
+    add_headerfiles("include/(clockwork-qt/**.hpp)")
+    add_packages("qt")
+
+target("clockwork-qt-tests")
+    set_kind("binary")
+    set_default(false)
+    add_files("tests/**.cpp")
+    add_deps("clockwork")
+    add_deps("clockwork-qt")
+    add_packages("catch2")
+    add_tests("default")
