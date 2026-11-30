@@ -1,0 +1,46 @@
+# Ecosystem architecture
+
+## Identity and scope
+
+| Name | Responsibility |
+|---|---|
+| Iroha | Persistent object world, runtime and integrated development environment; successor in spirit to Smalltalk/Squeak |
+| Clockwork | Interactive interface toolkit, including games and XR |
+| Ogma | Language learning, knowledge modelling and spaced repetition |
+| Axiom | Testing, mocking, spying, assertions and behavior verification infrastructure |
+| Agatha | Integrated AI assistant and agent with persistent, tiered memory |
+| Aleph | Declarative structure and configuration language |
+| Roji | Native-compiled behavior programming language |
+| Surak | Game engine organized around cooperating planes |
+
+Agatha is a name, not an acronym. Native library integrations retain upstream names (e.g. Filament for Iroha, Jolt for Iroha).
+
+## Shared philosophy
+
+Semantic identity comes first: a game entity is not a mesh, a widget is not a rectangle, a knowledge item is not a flashcard. Multiple representations or mechanisms may serve one identity. A mechanism can be replaced without redefining the thing it serves.
+
+Prefer orthogonality, explicit contracts and composition. A plane is not a layer: systems need not form a fixed stack. Clockwork and Surak share this philosophy, but should develop their own concrete machinery until genuinely common requirements emerge.
+
+Provide meaningful operations and inspectable state, rather than requiring tools to reconstruct intent from opaque representations. Axiom and Agatha should benefit from the same runtime capabilities used by the applications. Keep the general mechanism separate from domain-specific policy.
+
+## Future Iroha runtime — not stage 1 work
+
+Iroha is a living environment, not just a launcher or an application framework. A world persists across sessions. Objects have stable identities, persistent references, structure and behavior. Classes, traits, services (including singletons) and their behavior associations are declared separately from executable behavior.
+
+The first runtime implementation addresses persistence and actual Ogma migration. The second introduces dynamically loadable compiled C/C++ behaviors, APIs for interacting with the world, generated native bindings/headers, introspection and hot behavior replacement. Keep schema evolution and behavior replacement distinct. Do not use C++ object addresses, raw memory dumps or a compiler-specific ABI as the durable identity/schema model. Exact storage, ABI, migration, concurrency and reload mechanisms remain design tasks.
+
+Agatha eventually participates in the environment through meaningful introspection and authorized operations. Persistent memory and conversations are part of its design. Do not treat the AI as a mandatory intermediary for deterministic operations.
+
+Axiom is inspired by MockK and Strikt: composable assertions, doubles, spying, interception, argument matching/capture and interaction verification, not merely a test runner. Grow it alongside actual needs. General interception, observation and substitution mechanisms that also serve Agatha belong in the runtime where appropriate. Early tests can use ordinary C++ tools; no reason to block development on Axiom.
+
+World distribution eventually forks an existing world using a manifest that selects included objects/services/behaviors/resources and specifies reset or exclusion of state. Personal information, credentials and development-only capabilities must not leak into distributed worlds. The same model may support isolated test worlds, but exact mechanics are open.
+
+## Aleph and Roji — direction, not a language specification
+
+Separate descriptions of what exists from implementations of what it does. Aleph handles declarations, structure and configuration; Roji handles executable behavior. An interim declaration format (possibly YAML) and C/C++ implementations precede both languages. Avoid locking in syntax or runtime internals prematurely.
+
+Roji's intended inspirations: Kotlin's trailing lambdas and DSL readiness (including possible multiple named lambda arguments), properties, delegation and coroutine communication; Rust's separation of traits, structs and implementations; Rust/Swift-quality pattern matching; destructuring and construction; native compilation rather than JVM/CLR. Async/suspend and useful coordination primitives are expected. Native FFI, sandboxing and explicit unsafe/elevation mechanisms matter. These are design goals, not instructions to implement speculative language features now.
+
+## Native library boundaries
+
+Expose useful general capabilities at Iroha level where practical; implement game semantics in Surak adapters. A renderer or physics library can be useful for non-game applications too. Do not invent a complete generalized FFI or universal plugin API while merely integrating the first dependency. Establish concrete boundaries first.
