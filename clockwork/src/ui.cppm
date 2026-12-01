@@ -265,7 +265,17 @@ struct CompositeMount;
 
 namespace clockwork::ui::detail {
 
-struct RequiredComponent {};
+struct RequiredComponent {
+    // Register through the same map as subscriptions.add and keep the fluent chain.
+    template <typename Self, typename Selector, typename Handler>
+        requires requires(Self&& target, Selector selector, Handler handler) {
+            target.subscriptions.add(selector, std::move(handler));
+        }
+    decltype(auto) watch(this Self&& target, Selector selector, Handler handler) {
+        target.subscriptions.add(selector, std::move(handler));
+        return std::forward<Self>(target);
+    }
+};
 
 template <typename T>
 concept HasFallback = requires (const T& value) {
