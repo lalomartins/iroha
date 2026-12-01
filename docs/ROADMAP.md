@@ -4,7 +4,7 @@ This is the intended order of capabilities, not a claim that any particular step
 
 | Stage | Deliverable | Done |
 |---|---|---|
-| 1 | Clockwork: minimal C++ GUI toolkit, beginning with clickable Hello World; grow widgets/text/input through real usage. |
+| 1 | Clockwork: minimal C++ GUI toolkit, beginning with clickable Hello World; grow widgets/text/input through real usage. | 2026-12-01 |
 | 2 | Interim storage: simple persistence and identities/relationships for Ogma, with review history separate from derived scheduling. | |
 | 3 | Ogma: Arabic vocabulary catalog and notes, useful for actual study. | |
 | 4 | Ogma: spaced repetition over knowledge items, exercises and mastery tracking. | |
