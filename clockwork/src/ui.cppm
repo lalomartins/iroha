@@ -38,7 +38,7 @@ enum class SequenceDirection {
 
 template <SequenceDirection Direction>
 struct Sequence : detail::RequiredComponent {
-    std::vector<Component> widgets;
+    std::vector<Component> children;
     static constexpr SequenceDirection direction = Direction;
 };
 

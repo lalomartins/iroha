@@ -22,29 +22,29 @@ export namespace clockwork::ui {
         };
     };
 
-    return Column{.widgets = {
-        Row{.widgets = {
+    return Column{.children = {
+        Row{.children = {
             Text{.text = "Column"},
-            Column{.widgets = example_widgets()},
+            Column{.children = example_widgets()},
         }},
-        Row{.widgets = {
+        Row{.children = {
             Text{.text = "Row"},
-            Row{.widgets = example_widgets()},
+            Row{.children = example_widgets()},
         }},
-        Row{.widgets = {
+        Row{.children = {
             Text{.text = "Stack"},
-            Stack{.widgets = example_widgets()},
+            Stack{.children = example_widgets()},
         }},
-        Row{.widgets = {
+        Row{.children = {
             Text{.text = "Button"},
             Button{
                 .text = "Click me!",
                 .on_click = [] { std::puts("Button clicked!"); },
             },
         }},
-        Row{.widgets = {
+        Row{.children = {
             Text{.text = "Text"},
-            Column{.widgets = {
+            Column{.children = {
                 Text{.text = "This is a text component."},
                 Text{.text = "This is another text component.", .style = SimpleTextStyle::strong},
                 Text{.text = "This is yet another text component.", .style = SimpleTextStyle::emphasized},

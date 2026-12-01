@@ -43,7 +43,7 @@ std::unique_ptr<QWidget> render_stack(const Stack& stack) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QStackedLayout(container.get());
     layout->setStackingMode(QStackedLayout::StackAll);
-    for (const auto& child : stack.widgets) {
+    for (const auto& child : stack.children) {
         auto widget = render(child);
         // Give each layer a surface so overlapping text stays legible.
         widget->setAutoFillBackground(true);
@@ -94,10 +94,10 @@ std::unique_ptr<QWidget> render(const Component& component) {
     std::optional<Component> fallback;
     for (int depth = 0; depth <= 32; ++depth) {
         if (const auto* row = current->get_if<Row>()) {
-            return render_box(row->widgets, QBoxLayout::LeftToRight);
+            return render_box(row->children, QBoxLayout::LeftToRight);
         }
         if (const auto* column = current->get_if<Column>()) {
-            return render_box(column->widgets, QBoxLayout::TopToBottom);
+            return render_box(column->children, QBoxLayout::TopToBottom);
         }
         if (const auto* stack = current->get_if<Stack>()) {
             return render_stack(*stack);
