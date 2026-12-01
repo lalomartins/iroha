@@ -2,7 +2,10 @@ module;
 
 #include <any>
 #include <concepts>
+#include <deque>
 #include <functional>
+#include <memory>
+#include <type_traits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,13 +15,256 @@ export module clockwork.ui;
 
 export namespace clockwork::ui {
 
-class Component;
+template <typename T>
+struct WholeState {};
+
+template <auto Member>
+struct StateMember {};
+
+template <typename T>
+struct StateUpdate {
+    std::shared_ptr<const T> previous;
+    std::shared_ptr<const T> current;
+};
+
+// Keep the subscription alive for as long as the handler should receive updates.
+class Subscription {
+public:
+    Subscription() = default;
+    explicit Subscription(std::shared_ptr<void> handler) : handler_(std::move(handler)) {}
+    Subscription(Subscription&&) noexcept = default;
+    Subscription& operator=(Subscription&&) noexcept = default;
+
+private:
+    std::shared_ptr<void> handler_;
+};
+
+template <typename T>
+class StateProjection;
 
 }
 
 namespace clockwork::ui::detail {
 
-// These components form the minimum interface a UIKit must implement.
+template <typename T, typename... Args>
+auto own(Args&&... args) {
+    // GCC 15 can emit duplicate make_shared internals across module units.
+    return std::shared_ptr<T>(new T(std::forward<Args>(args)...));
+}
+
+template <typename Pointer>
+struct MemberValue;
+
+template <typename T, typename M>
+struct MemberValue<M T::*> {
+    using type = std::remove_cv_t<M>;
+};
+
+template <typename Payload>
+class Signal {
+public:
+    Subscription add(std::function<void(const Payload&)> handler) {
+        auto entry = detail::own<Handler>(std::move(handler));
+        handlers_.push_back(entry);
+        return Subscription{std::move(entry)};
+    }
+
+    [[nodiscard]] bool empty() {
+        std::erase_if(handlers_, [](const auto& handler) { return handler.expired(); });
+        return handlers_.empty();
+    }
+
+    void deliver(const Payload& payload) {
+        std::erase_if(handlers_, [](const auto& handler) { return handler.expired(); });
+        const auto listeners = handlers_;
+        for (const auto& listener : listeners) {
+            if (auto handler = listener.lock()) {
+                (*handler)(payload);
+            }
+        }
+    }
+
+private:
+    using Handler = std::function<void(const Payload&)>;
+    std::vector<std::weak_ptr<Handler>> handlers_;
+};
+
+}
+
+export namespace clockwork::ui {
+
+// State and its subscribers run on the owning thread.
+template <typename T>
+class State {
+public:
+    explicit State(T initial)
+        : State(detail::own<const T>(std::move(initial))) {}
+
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+
+    [[nodiscard]] std::shared_ptr<const T> snapshot() const { return history_.back(); }
+    [[nodiscard]] const auto& history() const { return history_; }
+
+    [[nodiscard]] Subscription subscribe(WholeState<T>,
+                                         std::function<void(const StateUpdate<T>&)> handler) {
+        return whole_.add(std::move(handler));
+    }
+
+    template <auto Member, typename Handler>
+    [[nodiscard]] Subscription subscribe(StateMember<Member>, Handler handler) {
+        return member_channel(Member).signal.add(std::move(handler));
+    }
+
+    void emit(T next) {
+        pending_.push_back(std::move(next));
+        if (delivering_) {
+            return;
+        }
+
+        delivering_ = true;
+        try {
+            while (!pending_.empty()) {
+                auto value = std::move(pending_.front());
+                pending_.pop_front();
+                auto previous = snapshot();
+                if (*previous == value) {
+                    continue;
+                }
+                auto current = detail::own<const T>(std::move(value));
+                publish({std::move(previous), std::move(current)});
+            }
+        } catch (...) {
+            delivering_ = false;
+            pending_.clear();
+            throw;
+        }
+        delivering_ = false;
+    }
+
+    template <typename Pointer>
+    [[nodiscard]] auto sub(Pointer member);
+
+    template <auto Member>
+    [[nodiscard]] auto sub() { return sub(Member); }
+
+private:
+    template <typename>
+    friend class State;
+
+    template <typename>
+    friend class StateProjection;
+
+    explicit State(std::shared_ptr<const T> initial) : history_{std::move(initial)} {}
+
+    void publish(const StateUpdate<T>& update) {
+        history_.push_back(update.current);
+        const auto member_count = members_.size();
+        whole_.deliver(update);
+        for (std::size_t i = 0; i < member_count; ++i) {
+            members_[i]->deliver(update);
+        }
+    }
+
+    struct Channel {
+        std::any selector;
+        virtual ~Channel() = default;
+        virtual void deliver(const StateUpdate<T>& update) = 0;
+    };
+
+    template <typename Pointer>
+    struct MemberChannel final : Channel {
+        using Value = typename detail::MemberValue<Pointer>::type;
+        explicit MemberChannel(Pointer member) : member(member) { this->selector = member; }
+
+        void deliver(const StateUpdate<T>& update) override {
+            auto child = projection.lock();
+            if (!child && signal.empty()) {
+                return;
+            }
+            const auto& current = (*update.current).*member;
+            if (((*update.previous).*member) == current) {
+                return;
+            }
+            if (child && child->snapshot().get() != &current) {
+                auto& projected = child->state_;
+                projected.publish({projected.snapshot(), std::shared_ptr<const Value>{update.current, &current}});
+            }
+            signal.deliver(current);
+        }
+
+        Pointer member;
+        detail::Signal<Value> signal;
+        std::weak_ptr<StateProjection<Value>> projection;
+    };
+
+    template <typename Pointer>
+    MemberChannel<Pointer>& member_channel(Pointer member) {
+        if (member == nullptr) {
+            throw std::invalid_argument("Clockwork state member selector is null");
+        }
+        for (auto& channel : members_) {
+            const auto* selector = std::any_cast<Pointer>(&channel->selector);
+            if (selector && *selector == member) {
+                return static_cast<MemberChannel<Pointer>&>(*channel);
+            }
+        }
+        auto channel = std::make_unique<MemberChannel<Pointer>>(member);
+        auto& result = *channel;
+        members_.push_back(std::move(channel));
+        return result;
+    }
+
+    std::vector<std::shared_ptr<const T>> history_;
+    std::deque<T> pending_;
+    detail::Signal<StateUpdate<T>> whole_;
+    std::vector<std::unique_ptr<Channel>> members_;
+    bool delivering_ = false;
+};
+
+template <typename T>
+class StateProjection {
+public:
+    [[nodiscard]] auto snapshot() const { return state_.snapshot(); }
+    [[nodiscard]] const auto& history() const { return state_.history(); }
+
+    template <typename Selector, typename Handler>
+    [[nodiscard]] Subscription subscribe(Selector selector, Handler handler) const {
+        return state_.subscribe(selector, std::move(handler));
+    }
+
+private:
+    template <typename>
+    friend class State;
+
+    explicit StateProjection(std::shared_ptr<const T> initial) : state_(std::move(initial)) {}
+
+    mutable State<T> state_;
+};
+
+template <typename T>
+template <typename Pointer>
+auto State<T>::sub(Pointer member) {
+    auto& channel = member_channel(member);
+    using Projection = StateProjection<typename detail::MemberValue<Pointer>::type>;
+    auto child = channel.projection.lock();
+    if (!child) {
+        using Value = typename detail::MemberValue<Pointer>::type;
+        auto current = snapshot();
+        child = std::shared_ptr<Projection>(
+            new Projection(std::shared_ptr<const Value>{current, &((*current).*member)}));
+        channel.projection = child;
+    }
+    return std::shared_ptr<const Projection>{std::move(child)};
+}
+
+class Component;
+struct CompositeMount;
+
+}
+
+namespace clockwork::ui::detail {
+
 struct RequiredComponent {};
 
 template <typename T>
@@ -26,20 +272,104 @@ concept HasFallback = requires (const T& value) {
     { value.fallback() } -> std::same_as<Component>;
 };
 
+struct StateEvent {
+    std::any snapshots;
+    bool initial = false;
+};
+
+template <typename T>
+struct MountState {
+    std::shared_ptr<State<T>> state;
+};
+
 }
 
 export namespace clockwork::ui {
 
-enum class SequenceDirection {
-    horizontal,
-    vertical,
-    zindex,
+template <typename Target>
+class ComponentSubscriptions {
+public:
+    template <typename T, typename Handler>
+    void add(WholeState<T>, Handler handler) {
+        whole_.emplace_back([handler = std::move(handler)](Target& target, const detail::StateEvent& event) mutable {
+            if (const auto* update = std::any_cast<StateUpdate<T>>(&event.snapshots)) {
+                if (event.initial) {
+                    handler(target, StateUpdate<T>{nullptr, update->current});
+                } else {
+                    handler(target, *update);
+                }
+            }
+        });
+    }
+
+    template <auto Member, typename Handler>
+    void add(StateMember<Member>, Handler handler) {
+        using Channel = MemberHandlers<Member>;
+        for (auto& entry : members_) {
+            if (auto* channel = std::any_cast<Channel>(&entry.handlers)) {
+                channel->add(std::move(handler));
+                return;
+            }
+        }
+        Channel channel;
+        channel.add(std::move(handler));
+        members_.push_back({std::move(channel), [](std::any& handlers, Target& target,
+                                                  const detail::StateEvent& event) {
+            std::any_cast<Channel&>(handlers).deliver(target, event);
+        }});
+    }
+
+    void notify(Target& target, const detail::StateEvent& event) {
+        for (auto& handler : whole_) {
+            handler(target, event);
+        }
+        for (auto& member : members_) {
+            member.deliver(member.handlers, target, event);
+        }
+    }
+
+private:
+    template <auto Member>
+    struct MemberHandlers {
+        template <typename T, typename M>
+        static T owner(M T::*);
+
+        using StateType = decltype(owner(Member));
+        using Value = typename detail::MemberValue<decltype(Member)>::type;
+        std::vector<std::function<void(Target&, const Value&)>> handlers;
+
+        template <typename Handler>
+        void add(Handler handler) { handlers.emplace_back(std::move(handler)); }
+
+        void deliver(Target& target, const detail::StateEvent& event) {
+            const auto* update = std::any_cast<StateUpdate<StateType>>(&event.snapshots);
+            if (update && (event.initial || !update->previous ||
+                           !((*update->previous).*Member == (*update->current).*Member))) {
+                for (auto& handler : handlers) {
+                    handler(target, (*update->current).*Member);
+                }
+            }
+        }
+    };
+
+    struct MemberEntry {
+        std::any handlers;
+        void (*deliver)(std::any&, Target&, const detail::StateEvent&);
+    };
+
+    std::vector<std::function<void(Target&, const detail::StateEvent&)>> whole_;
+    std::vector<MemberEntry> members_;
 };
 
-template <SequenceDirection Direction>
+enum class SequenceDirection { horizontal, vertical, zindex };
+
+template <SequenceDirection Direction = SequenceDirection::horizontal>
 struct Sequence : detail::RequiredComponent {
     std::vector<Component> children;
+    ComponentSubscriptions<Sequence> subscriptions;
     static constexpr SequenceDirection direction = Direction;
+
+    void notify_children(const detail::StateEvent& event);
 };
 
 using Row = Sequence<SequenceDirection::horizontal>;
@@ -47,25 +377,23 @@ using Column = Sequence<SequenceDirection::vertical>;
 using Stack = Sequence<SequenceDirection::zindex>;
 
 enum class SimpleTextStyle {
-    normal,
-    strong,
-    emphasized,
-    title,
-    header1,
-    header2,
-    header3,
-    caption,
-    fineprint,
+    normal, strong, emphasized, title, header1, header2, header3, caption, fineprint,
 };
+
+struct Separator : detail::RequiredComponent {};
 
 struct Text : detail::RequiredComponent {
     std::string text;
     SimpleTextStyle style = SimpleTextStyle::normal;
+    ComponentSubscriptions<Text> subscriptions;
+
+    void set_text(std::string value) { text = std::move(value); }
 };
 
 struct Button : detail::RequiredComponent {
     std::string text;
     std::function<void()> on_click;
+    ComponentSubscriptions<Button> subscriptions;
 
     void activate() const {
         if (on_click) {
@@ -74,27 +402,46 @@ struct Button : detail::RequiredComponent {
     }
 };
 
-// Owns a copyable component and preserves its type for UIKit dispatch.
 class Component {
 public:
     template <typename T>
         requires (!std::same_as<T, Component> &&
                   (std::derived_from<T, detail::RequiredComponent> || detail::HasFallback<T>) &&
                   std::copy_constructible<T>)
-    Component(T value) : value_(std::move(value)) {
+    Component(const T& value) : value_(value) {
         if constexpr (detail::HasFallback<T>) {
             fallback_ = [](const std::any& stored) {
                 return std::any_cast<const T&>(stored).fallback();
             };
         }
+        notify_ = [](std::any& stored, const detail::StateEvent& event) {
+            auto& target = std::any_cast<T&>(stored);
+            if constexpr (requires { target.subscriptions.notify(target, event); }) {
+                target.subscriptions.notify(target, event);
+            }
+            if constexpr (requires { target.notify_children(event); }) {
+                target.notify_children(event);
+            }
+        };
+        if constexpr (requires(const T& target) {
+            { target.mount() } -> std::same_as<std::shared_ptr<CompositeMount>>;
+        }) {
+            mount_ = [](const std::any& stored) { return std::any_cast<const T&>(stored).mount(); };
+        }
     }
 
     template <typename T>
-    [[nodiscard]] const T* get_if() const noexcept {
-        return std::any_cast<T>(&value_);
+    [[nodiscard]] const T* get_if() const noexcept { return std::any_cast<T>(&value_); }
+
+    template <typename T>
+    void notify(const StateUpdate<T>& update) { notify(detail::StateEvent{update}); }
+
+    void notify(const detail::StateEvent& event) {
+        if (value_.has_value()) {
+            notify_(value_, event);
+        }
     }
 
-    // Call after failing to find a renderer. Built-in components require support.
     [[nodiscard]] Component fallback() const {
         if (!fallback_ || !value_.has_value()) {
             throw std::logic_error("Component has no fallback");
@@ -102,9 +449,119 @@ public:
         return fallback_(value_);
     }
 
+    [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
+        return mount_ && value_.has_value() ? mount_(value_) : nullptr;
+    }
+
 private:
     std::any value_;
     Component (*fallback_)(const std::any&) = nullptr;
+    void (*notify_)(std::any&, const detail::StateEvent&);
+    std::shared_ptr<CompositeMount> (*mount_)(const std::any&) = nullptr;
+};
+
+template <SequenceDirection Direction>
+void Sequence<Direction>::notify_children(const detail::StateEvent& event) {
+    for (auto& child : children) {
+        child.notify(event);
+    }
+}
+
+struct Slot : detail::RequiredComponent {
+    Slot() = default;
+    Slot(const Slot& other) : subscriptions(other.subscriptions),
+        child_(other.child_ ? detail::own<Component>(*other.child_) : nullptr),
+        needs_initial_update_(other.needs_initial_update_) {}
+    Slot(Slot&&) noexcept = default;
+    Slot& operator=(Slot&&) noexcept = default;
+    Slot& operator=(const Slot& other) { return *this = Slot(other); }
+
+    ComponentSubscriptions<Slot> subscriptions;
+
+    [[nodiscard]] bool empty() const { return !child_; }
+    [[nodiscard]] std::shared_ptr<const Component> child() const { return child_; }
+    void clear() { child_.reset(); }
+    void set_child(Component child) {
+        child_ = detail::own<Component>(std::move(child));
+        needs_initial_update_ = true;
+    }
+
+    void notify_children(const detail::StateEvent& event) {
+        if (child_) {
+            if (std::exchange(needs_initial_update_, false) && !event.initial) {
+                child_->notify(detail::StateEvent{event.snapshots, true});
+            } else {
+                child_->notify(event);
+            }
+        }
+    }
+
+private:
+    std::shared_ptr<Component> child_;
+    bool needs_initial_update_ = false;
+};
+
+template <typename T>
+class CompositeContext {
+public:
+    explicit CompositeContext(std::weak_ptr<detail::MountState<T>> state) : state_(std::move(state)) {}
+
+    void emit(T next) const {
+        if (auto state = state_.lock()) {
+            state->state->emit(std::move(next));
+        }
+    }
+
+    template <typename Update>
+    void update(Update update) const {
+        if (auto state = state_.lock()) {
+            state->state->emit(update(*state->state->snapshot()));
+        }
+    }
+
+private:
+    std::weak_ptr<detail::MountState<T>> state_;
+};
+
+struct CompositeMount {
+    Component root;
+    std::function<void()> on_change;
+    std::shared_ptr<void> source;
+    Subscription subscription;
+};
+
+template <typename T>
+struct Composite : detail::RequiredComponent {
+    std::function<Component(CompositeContext<T>)> build;
+    std::function<void(const T&)> notify;
+    std::shared_ptr<State<T>> state;
+
+    [[nodiscard]] Composite with(std::shared_ptr<State<T>> source) const {
+        auto definition = *this;
+        definition.state = std::move(source);
+        return definition;
+    }
+
+    [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
+        auto source = state ? state : detail::own<State<T>>(T{});
+        auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source});
+        auto mounted = detail::own<CompositeMount>(
+            CompositeMount{.root = build(CompositeContext<T>{context}), .source = std::move(context)});
+        auto deliver = [weak = std::weak_ptr<CompositeMount>{mounted}, hook = notify](const StateUpdate<T>& update) {
+            if (auto mount = weak.lock()) {
+                mount->root.notify(update);
+                if (hook) {
+                    hook(*update.current);
+                }
+                if (mount->on_change) {
+                    mount->on_change();
+                }
+            }
+        };
+        mounted->subscription = source->subscribe(WholeState<T>{}, deliver);
+        deliver({nullptr, source->snapshot()});
+        return mounted;
+    }
 };
 
 }

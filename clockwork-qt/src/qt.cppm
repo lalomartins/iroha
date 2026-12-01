@@ -1,3 +1,7 @@
+module;
+
+#include <functional>
+
 export module clockwork.qt;
 
 import clockwork.ui;
@@ -13,6 +17,7 @@ export namespace clockwork::qt {
 class Host {
 public:
     explicit Host(QWidget& window);
+    ~Host();
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
 
@@ -20,6 +25,7 @@ public:
 
 private:
     QVBoxLayout* layout_;
+    std::function<void()> refresh_;
 };
 
 }

@@ -7,6 +7,7 @@
 
 import clockwork.ui;
 import clockwork.ui.gallery;
+import clockwork.ui.demo.counter;
 import clockwork.qt;
 
 int main(int argc, char** argv) {
@@ -16,9 +17,14 @@ int main(int argc, char** argv) {
     window.resize(1024, 720);
     window.setWindowTitle(QApplication::translate("toplevel", "Demo"));
 
-    auto gallery = clockwork::ui::gallery();
+    auto shared = std::make_shared<clockwork::ui::State<clockwork::ui::gallery::GalleryState>>(clockwork::ui::gallery::GalleryState{});
+
     auto host = clockwork::qt::Host{window};
-    host.set_root(gallery);
+    host.set_root(clockwork::ui::Column{.children = {
+        clockwork::ui::gallery::Gallery().with(shared),
+        clockwork::ui::Separator{},
+        clockwork::ui::demo::CounterDemo(),
+    }});
     window.show();
 
     return app.exec();

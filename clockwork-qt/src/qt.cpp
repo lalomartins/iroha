@@ -3,13 +3,14 @@ module;
 #include <any>
 #include <functional>
 #include <memory>
-#include <optional>
+#include <utility>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <QBoxLayout>
 #include <QFont>
+#include <QFrame>
 #include <QLabel>
 #include <QPushButton>
 #include <QStackedLayout>
@@ -25,29 +26,42 @@ namespace {
 
 using namespace clockwork::ui;
 
-std::unique_ptr<QWidget> render(const Component& component);
+struct Rendered {
+    std::unique_ptr<QWidget> widget;
+    std::function<void()> refresh = [] {};
+};
 
-std::unique_ptr<QWidget> render_box(const std::vector<Component>& children,
+Rendered render(const Component& component, int fallback_depth = 0);
+
+Rendered render_box(const std::vector<Component>& children,
                                    QBoxLayout::Direction direction) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QBoxLayout(direction, container.get());
     layout->setContentsMargins(0, 0, 0, 0);
+    std::vector<std::function<void()>> refresh;
     for (const auto& child : children) {
-        auto widget = render(child);
-        layout->addWidget(widget.release(), 1);
+        auto rendered = render(child);
+        layout->addWidget(rendered.widget.release(), 1);
+        refresh.push_back(std::move(rendered.refresh));
     }
-    return container;
+    return {std::move(container), [refresh = std::move(refresh)] {
+        for (const auto& child : refresh) {
+            child();
+        }
+    }};
 }
 
-std::unique_ptr<QWidget> render_stack(const Stack& stack) {
+Rendered render_stack(const Stack& stack) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QStackedLayout(container.get());
     layout->setStackingMode(QStackedLayout::StackAll);
+    std::vector<std::function<void()>> refresh;
     for (const auto& child : stack.children) {
-        auto widget = render(child);
+        auto rendered = render(child);
         // Give each layer a surface so overlapping text stays legible.
-        widget->setAutoFillBackground(true);
-        layout->addWidget(widget.release());
+        rendered.widget->setAutoFillBackground(true);
+        layout->addWidget(rendered.widget.release());
+        refresh.push_back(std::move(rendered.refresh));
     }
     if (layout->count() != 0) {
         layout->setCurrentIndex(layout->count() - 1);
@@ -55,16 +69,16 @@ std::unique_ptr<QWidget> render_stack(const Stack& stack) {
             layout->widget(i)->raise();
         }
     }
-    return container;
+    return {std::move(container), [refresh = std::move(refresh)] {
+        for (const auto& child : refresh) {
+            child();
+        }
+    }};
 }
 
-std::unique_ptr<QWidget> render_text(const Text& text) {
-    auto label = std::make_unique<QLabel>();
-    label->setTextFormat(Qt::PlainText);
-    label->setText(QString::fromStdString(text.text));
-    label->setWordWrap(true);
+void update_text(QLabel& label, const Text& text, QFont font) {
+    label.setText(QString::fromStdString(text.text));
 
-    auto font = label->font();
     double scale = 1;
     switch (text.style) {
     case SimpleTextStyle::normal: break;
@@ -84,39 +98,109 @@ std::unique_ptr<QWidget> render_text(const Text& text) {
             font.setPixelSize(qMax(1, qRound(font.pixelSize() * scale)));
         }
     }
-    label->setFont(font);
-    return label;
+    label.setFont(font);
+
 }
 
-std::unique_ptr<QWidget> render(const Component& component) {
-    // Bound a chain of custom fallbacks in case it never reaches a supported type.
-    const Component* current = &component;
-    std::optional<Component> fallback;
-    for (int depth = 0; depth <= 32; ++depth) {
-        if (const auto* row = current->get_if<Row>()) {
-            return render_box(row->children, QBoxLayout::LeftToRight);
-        }
-        if (const auto* column = current->get_if<Column>()) {
-            return render_box(column->children, QBoxLayout::TopToBottom);
-        }
-        if (const auto* stack = current->get_if<Stack>()) {
-            return render_stack(*stack);
-        }
-        if (const auto* text = current->get_if<Text>()) {
-            return render_text(*text);
-        }
-        if (const auto* button = current->get_if<Button>()) {
-            auto widget = std::make_unique<QPushButton>(QString::fromStdString(button->text));
-            QObject::connect(widget.get(), &QPushButton::clicked, widget.get(),
-                             [button = *button] { button.activate(); });
-            return widget;
-        }
-        if (depth < 32) {
-            fallback = current->fallback();
-            current = &*fallback;
-        }
+Rendered render_slot(const Slot& slot) {
+    auto container = std::make_unique<QWidget>();
+    auto* layout = new QVBoxLayout(container.get());
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    if (slot.empty()) {
+        container->hide();
     }
-    throw std::logic_error("Clockwork Qt fallback chain exceeds 32 steps");
+
+    auto refresh = [layout, &slot, mounted = std::shared_ptr<const Component>{},
+                    child_refresh = std::function<void()>{}]() mutable {
+        auto child = slot.child();
+        if (child == mounted) {
+            if (child_refresh) {
+                child_refresh();
+            }
+            return;
+        }
+
+        Rendered next;
+        if (child) {
+            next = render(*child);
+        }
+        child_refresh = {};
+        if (auto* previous = layout->itemAt(0)) {
+            auto* widget = previous->widget();
+            layout->removeWidget(widget);
+            widget->hide();
+            widget->deleteLater();
+        }
+        mounted = std::move(child);
+        if (next.widget) {
+            layout->addWidget(next.widget.release());
+            child_refresh = std::move(next.refresh);
+        }
+        auto* container = layout->parentWidget();
+        if (container->parentWidget()) {
+            container->setVisible(static_cast<bool>(mounted));
+        }
+    };
+    refresh();
+    return {std::move(container), std::move(refresh)};
+}
+
+Rendered render(const Component& component, int fallback_depth) {
+    if (auto mount = component.mount()) {
+        auto rendered = render(mount->root);
+        mount->on_change = std::move(rendered.refresh);
+        return {std::move(rendered.widget), [mount = std::move(mount)] {}};
+    }
+    if (const auto* row = component.get_if<Row>()) {
+        return render_box(row->children, QBoxLayout::LeftToRight);
+    }
+    if (const auto* column = component.get_if<Column>()) {
+        return render_box(column->children, QBoxLayout::TopToBottom);
+    }
+    if (const auto* stack = component.get_if<Stack>()) {
+        return render_stack(*stack);
+    }
+    if (const auto* slot = component.get_if<Slot>()) {
+        return render_slot(*slot);
+    }
+    if (component.get_if<Separator>()) {
+        auto line = std::make_unique<QFrame>();
+        line->setFrameShape(QFrame::HLine);
+        line->setFrameShadow(QFrame::Sunken);
+        line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        return {std::move(line)};
+    }
+    if (const auto* text = component.get_if<Text>()) {
+        auto widget = std::make_unique<QLabel>();
+        widget->setTextFormat(Qt::PlainText);
+        widget->setWordWrap(true);
+        auto refresh = [label = widget.get(), text, font = widget->font()] { update_text(*label, *text, font); };
+        refresh();
+        return {std::move(widget), refresh};
+    }
+    if (const auto* button = component.get_if<Button>()) {
+        auto widget = std::make_unique<QPushButton>();
+        auto callback = std::make_shared<std::function<void()>>();
+        QObject::connect(widget.get(), &QPushButton::clicked, widget.get(), [callback] {
+            const auto invoke = *callback;
+            if (invoke) {
+                invoke();
+            }
+        });
+        auto refresh = [widget = widget.get(), button, callback] {
+            widget->setText(QString::fromStdString(button->text));
+            *callback = button->on_click;
+        };
+        refresh();
+        return {std::move(widget), std::move(refresh)};
+    }
+    if (fallback_depth == 32) {
+        throw std::logic_error("Clockwork Qt fallback chain exceeds 32 steps");
+    }
+    auto fallback = std::make_shared<Component>(component.fallback());
+    auto rendered = render(*fallback, fallback_depth + 1);
+    return {std::move(rendered.widget), [fallback, refresh = std::move(rendered.refresh)] { refresh(); }};
 }
 
 }
@@ -131,12 +215,25 @@ Host::Host(QWidget& window) {
     layout_ = new QVBoxLayout(&window);
 }
 
-void Host::set_root(const ui::Component& component) {
-    auto root = render(component);
-    if (auto* previous = layout_->itemAt(0)) {
-        delete previous->widget();
+Host::~Host() {
+    refresh_ = {};
+    if (auto* root = layout_->itemAt(0)) {
+        delete root->widget();
     }
-    layout_->addWidget(root.release());
+}
+
+void Host::set_root(const ui::Component& component) {
+    auto model = std::make_shared<ui::Component>(component);
+    auto root = render(*model);
+    refresh_ = {};
+    if (auto* previous = layout_->itemAt(0)) {
+        auto* widget = previous->widget();
+        layout_->removeWidget(widget);
+        widget->hide();
+        widget->deleteLater();
+    }
+    layout_->addWidget(root.widget.release());
+    refresh_ = [model, refresh = std::move(root.refresh)] { refresh(); };
 }
 
 }
