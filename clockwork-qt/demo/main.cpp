@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
 
     auto host = clockwork::qt::Host{window};
     host.set_root(clockwork::ui::Column{.children = {
-        clockwork::ui::gallery::Gallery().with(shared),
+        clockwork::ui::gallery::Gallery.with(shared),
         clockwork::ui::Separator{},
         clockwork::ui::demo::CounterDemo(),
     }});

@@ -531,37 +531,45 @@ struct CompositeMount {
 };
 
 template <typename T>
-struct Composite : detail::RequiredComponent {
+struct Composite {
     std::function<Component(CompositeContext<T>)> build;
     std::function<void(const T&)> notify;
-    std::shared_ptr<State<T>> state;
 
-    [[nodiscard]] Composite with(std::shared_ptr<State<T>> source) const {
-        auto definition = *this;
-        definition.state = std::move(source);
-        return definition;
+    [[nodiscard]] Component operator()() const {
+        return with(nullptr);
     }
 
-    [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
-        auto source = state ? state : detail::own<State<T>>(T{});
-        auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source});
-        auto mounted = detail::own<CompositeMount>(
-            CompositeMount{.root = build(CompositeContext<T>{context}), .source = std::move(context)});
-        auto deliver = [weak = std::weak_ptr<CompositeMount>{mounted}, hook = notify](const StateUpdate<T>& update) {
-            if (auto mount = weak.lock()) {
-                mount->root.notify(update);
-                if (hook) {
-                    hook(*update.current);
-                }
-                if (mount->on_change) {
-                    mount->on_change();
-                }
-            }
-        };
-        mounted->subscription = source->subscribe(WholeState<T>{}, deliver);
-        deliver({nullptr, source->snapshot()});
-        return mounted;
+    [[nodiscard]] Component with(std::shared_ptr<State<T>> source) const {
+        return Mountable{.build = build, .notify = notify, .state = std::move(source)};
     }
+
+private:
+    struct Mountable : detail::RequiredComponent {
+        std::function<Component(CompositeContext<T>)> build;
+        std::function<void(const T&)> notify;
+        std::shared_ptr<State<T>> state;
+
+        [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
+            auto source = state ? state : detail::own<State<T>>(T{});
+            auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source});
+            auto mounted = detail::own<CompositeMount>(
+                CompositeMount{.root = build(CompositeContext<T>{context}), .source = std::move(context)});
+            auto deliver = [weak = std::weak_ptr<CompositeMount>{mounted}, hook = notify](const StateUpdate<T>& update) {
+                if (auto mount = weak.lock()) {
+                    mount->root.notify(update);
+                    if (hook) {
+                        hook(*update.current);
+                    }
+                    if (mount->on_change) {
+                        mount->on_change();
+                    }
+                }
+            };
+            mounted->subscription = source->subscribe(WholeState<T>{}, deliver);
+            deliver({nullptr, source->snapshot()});
+            return mounted;
+        }
+    };
 };
 
 }
