@@ -6,4 +6,9 @@ add_rules("plugin.compile_commands.autoupdate")
 
 set_policy("package.requires_lock", true)
 
-includes("clockwork", "clockwork-qt", "ogma", "playground")
+if is_plat("android") then
+    add_cxxflags("-fPIC")
+end
+
+includes("build-rules/qt-android-apk.lua")
+includes("clockwork", "clockwork-qt", "playground")

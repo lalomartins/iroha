@@ -18,7 +18,11 @@ target("clockwork-qt-tests")
     add_tests("default")
 
 target("clockwork-qt-demo")
-    add_rules("qt.widgetapp")
+    if is_plat("android") then
+        add_rules("iroha.qt.android.apk")
+    else
+        add_rules("qt.widgetapp")
+    end
     set_default(false)
     add_files("demo/**.cpp")
     add_deps("clockwork-gallery", "clockwork-counter-demo")
