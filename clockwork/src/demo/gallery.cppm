@@ -12,10 +12,18 @@ export module clockwork.ui.gallery;
 import clockwork.ui;
 
 export namespace clockwork::ui::gallery {
-struct GalleryState { bool operator==(const GalleryState&) const = default; };
+struct GalleryState {
+    float progress = 0.5f;
+    bool toggle = true;
+
+    bool operator==(const GalleryState&) const = default;
+};
+
+using ProgressM = StateMember<&GalleryState::progress>;
+using ToggleM = StateMember<&GalleryState::toggle>;
 
 const auto Gallery = Composite<GalleryState>{
-    .build = [](auto) -> Component {
+    .build = [](auto context) -> Component {
         const auto example_widgets = []() -> std::vector<Component> {
             return {
                 Text{.text = "First component"},
@@ -23,6 +31,12 @@ const auto Gallery = Composite<GalleryState>{
                 Text{.text = "Third component"},
             };
         };
+        const auto set_toggle = [context](bool value) {
+            context.update([value](GalleryState& current) {
+                current.toggle = value;
+            });
+        };
+
         return Column{.children = {
             Row{.children = {
                 Text{.text = "Column"},
@@ -56,6 +70,52 @@ const auto Gallery = Composite<GalleryState>{
                     Text{.text = "This is a caption text component.", .style = SimpleTextStyle::caption},
                     Text{.text = "This is a fine print text component.", .style = SimpleTextStyle::fineprint},
                 }},
+            }},
+            Row{.children = {
+                Text{.text = "Boolean controls"},
+                Column{.children = {
+                    Row{.children = {
+                        Text{.text = "Toggle"},
+                        Toggle{.on_change = set_toggle}.watch(
+                            ToggleM{}, [](Toggle& target, bool value) { target.set(value); }),
+                    }},
+                    Row{.children = {
+                        Text{.text = "Checkbox"},
+                        Checkbox{.on_change = set_toggle}.watch(
+                            ToggleM{}, [](Checkbox& target, bool value) { target.set(value); }),
+                    }},
+                    RadioGroup<int>{
+                        .value = 1,
+                        .children = {
+                            Row{.children = {
+                                Text{.text = "Radio"},
+                                Radio{.value = 1, .text = "On"},
+                                Radio{.value = 0, .text = "Off"},
+                                Radio{.value = -1, .text = "Maybe"},
+                            }},
+                        },
+                        .on_change = [set_toggle](int value) {
+                            if (value == 0 || value == 1) {
+                                set_toggle(value == 1);
+                            }
+                        },
+                    }.watch(ToggleM{}, [](RadioGroup<int>& target, bool value) {
+                        target.set(value ? 1 : 0);
+                    }),
+                }},
+            }},
+            Row{.children = {
+                Text{.text = "Progress"},
+                ProgressBar{}.watch(
+                    ProgressM{}, [](ProgressBar& target, float value) { target.set(value); }),
+            }},
+            Row{.children = {
+                Text{.text = "Slider"},
+                Slider{.on_change = [context](float value) {
+                    context.update([value](GalleryState& current) {
+                        current.progress = value;
+                    });
+                }}.watch(ProgressM{}, [](Slider& target, float value) { target.set(value); }),
             }},
         }};
     }

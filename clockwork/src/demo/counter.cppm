@@ -33,8 +33,8 @@ const auto CounterDemo = Composite<CounterState>{
             Button{
                 .text = "Increment",
                 .on_click = [context] {
-                    context.update([](const CounterState& current) {
-                        return CounterState{.count = current.count + 1};
+                    context.update([](CounterState& current) {
+                        ++current.count;
                     });
                 },
             },

@@ -117,29 +117,18 @@ public:
     }
 
     void emit(T next) {
-        pending_.push_back(std::move(next));
-        if (delivering_) {
-            return;
-        }
+        enqueue([value = std::move(next)](const T&) mutable { return std::move(value); });
+    }
 
-        delivering_ = true;
-        try {
-            while (!pending_.empty()) {
-                auto value = std::move(pending_.front());
-                pending_.pop_front();
-                auto previous = snapshot();
-                if (*previous == value) {
-                    continue;
-                }
-                auto current = detail::own<const T>(std::move(value));
-                publish({std::move(previous), std::move(current)});
-            }
-        } catch (...) {
-            delivering_ = false;
-            pending_.clear();
-            throw;
-        }
-        delivering_ = false;
+    template <typename Update>
+        requires std::same_as<std::invoke_result_t<Update&, T&>, void>
+    void update(Update update) {
+        // Apply queued edits to the latest committed snapshot.
+        enqueue([update = std::move(update)](const T& current) mutable {
+            auto next = current;
+            std::invoke(update, next);
+            return next;
+        });
     }
 
     template <typename Pointer>
@@ -154,6 +143,35 @@ private:
 
     template <typename>
     friend class StateProjection;
+
+    using Edit = std::move_only_function<T(const T&)>;
+
+    void enqueue(Edit next) {
+        pending_.push_back(std::move(next));
+        if (delivering_) {
+            return;
+        }
+
+        delivering_ = true;
+        try {
+            while (!pending_.empty()) {
+                auto edit = std::move(pending_.front());
+                pending_.pop_front();
+                auto previous = snapshot();
+                auto value = edit(*previous);
+                if (*previous == value) {
+                    continue;
+                }
+                auto current = detail::own<const T>(std::move(value));
+                publish({std::move(previous), std::move(current)});
+            }
+        } catch (...) {
+            delivering_ = false;
+            pending_.clear();
+            throw;
+        }
+        delivering_ = false;
+    }
 
     explicit State(std::shared_ptr<const T> initial) : history_{std::move(initial)} {}
 
@@ -216,7 +234,7 @@ private:
     }
 
     std::vector<std::shared_ptr<const T>> history_;
-    std::deque<T> pending_;
+    std::deque<Edit> pending_;
     detail::Signal<StateUpdate<T>> whole_;
     std::vector<std::unique_ptr<Channel>> members_;
     bool delivering_ = false;
@@ -412,6 +430,59 @@ struct Button : detail::RequiredComponent {
     }
 };
 
+template <typename Widget>
+struct BooleanControl : detail::RequiredComponent {
+    bool value = false;
+    std::function<void(bool)> on_change;
+    ComponentSubscriptions<BooleanControl> subscriptions;
+
+    void set(bool next) { value = next; }
+};
+
+struct ToggleTag;
+struct CheckboxTag;
+using Toggle = BooleanControl<ToggleTag>;
+using Checkbox = BooleanControl<CheckboxTag>;
+
+namespace detail {
+inline float unit_value(float value) {
+    return value >= 0.0f ? (value <= 1.0f ? value : 1.0f) : 0.0f;
+}
+}
+
+struct ProgressBar : detail::RequiredComponent {
+    float value = 0.0f;
+    ComponentSubscriptions<ProgressBar> subscriptions;
+
+    void set(float next) { value = detail::unit_value(next); }
+};
+
+struct Slider : detail::RequiredComponent {
+    float value = 0.0f;
+    std::function<void(float)> on_change;
+    ComponentSubscriptions<Slider> subscriptions;
+
+    void set(float next) { value = detail::unit_value(next); }
+};
+
+template <typename T>
+struct Radio : detail::RequiredComponent {
+    T value;
+    std::string text;
+};
+
+// Renderer access to a group without exposing its option value type.
+struct RadioBinding {
+    const std::string* text = nullptr;
+    std::function<bool()> selected;
+    std::function<void()> select;
+};
+
+struct RadioGroupView {
+    const std::vector<Component>* children = nullptr;
+    std::function<RadioBinding(const Component&)> bind;
+};
+
 class Component {
 public:
     template <typename T>
@@ -422,6 +493,13 @@ public:
         if constexpr (detail::HasFallback<T>) {
             fallback_ = [](const std::any& stored) {
                 return std::any_cast<const T&>(stored).fallback();
+            };
+        }
+        if constexpr (requires(const T& target) {
+            { target.radio_group() } -> std::same_as<RadioGroupView>;
+        }) {
+            radio_group_ = [](const std::any& stored) {
+                return std::any_cast<const T&>(stored).radio_group();
             };
         }
         notify_ = [](std::any& stored, const detail::StateEvent& event) {
@@ -463,11 +541,16 @@ public:
         return mount_ && value_.has_value() ? mount_(value_) : nullptr;
     }
 
+    [[nodiscard]] RadioGroupView radio_group() const {
+        return radio_group_ && value_.has_value() ? radio_group_(value_) : RadioGroupView{};
+    }
+
 private:
     std::any value_;
     Component (*fallback_)(const std::any&) = nullptr;
     void (*notify_)(std::any&, const detail::StateEvent&);
     std::shared_ptr<CompositeMount> (*mount_)(const std::any&) = nullptr;
+    RadioGroupView (*radio_group_)(const std::any&) = nullptr;
 };
 
 template <SequenceDirection Direction>
@@ -476,6 +559,39 @@ void Sequence<Direction>::notify_children(const detail::StateEvent& event) {
         child.notify(event);
     }
 }
+
+template <typename T>
+struct RadioGroup : detail::RequiredComponent {
+    T value;
+    std::vector<Component> children;
+    std::function<void(T)> on_change;
+    ComponentSubscriptions<RadioGroup> subscriptions;
+
+    void set(T next) { value = std::move(next); }
+
+    void notify_children(const detail::StateEvent& event) {
+        for (auto& child : children) {
+            child.notify(event);
+        }
+    }
+
+    [[nodiscard]] RadioGroupView radio_group() const {
+        return {&children, [this](const Component& child) -> RadioBinding {
+            const auto* option = child.get_if<Radio<T>>();
+            if (!option) {
+                return {};
+            }
+            return {&option->text,
+                    [this, option] { return value == option->value; },
+                    [this, option] {
+                        if (value != option->value && on_change) {
+                            auto change = on_change;
+                            change(option->value);
+                        }
+                    }};
+        }};
+    }
+};
 
 struct Slot : detail::RequiredComponent {
     Slot() = default;
@@ -523,9 +639,10 @@ public:
     }
 
     template <typename Update>
+        requires std::same_as<std::invoke_result_t<Update&, T&>, void>
     void update(Update update) const {
         if (auto state = state_.lock()) {
-            state->state->emit(update(*state->state->snapshot()));
+            state->state->update(std::move(update));
         }
     }
 

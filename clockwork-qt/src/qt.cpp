@@ -9,10 +9,15 @@ module;
 #include <vector>
 
 #include <QBoxLayout>
+#include <QCheckBox>
 #include <QFont>
 #include <QFrame>
 #include <QLabel>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QStackedLayout>
 #include <QString>
 #include <QWidget>
@@ -31,16 +36,16 @@ struct Rendered {
     std::function<void()> refresh = [] {};
 };
 
-Rendered render(const Component& component, int fallback_depth = 0);
+Rendered render(const Component& component, const RadioGroupView& group = {}, int fallback_depth = 0);
 
 Rendered render_box(const std::vector<Component>& children,
-                                   QBoxLayout::Direction direction) {
+                    QBoxLayout::Direction direction, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QBoxLayout(direction, container.get());
     layout->setContentsMargins(0, 0, 0, 0);
     std::vector<std::function<void()>> refresh;
     for (const auto& child : children) {
-        auto rendered = render(child);
+        auto rendered = render(child, group);
         layout->addWidget(rendered.widget.release(), 1);
         refresh.push_back(std::move(rendered.refresh));
     }
@@ -51,13 +56,13 @@ Rendered render_box(const std::vector<Component>& children,
     }};
 }
 
-Rendered render_stack(const Stack& stack) {
+Rendered render_stack(const Stack& stack, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QStackedLayout(container.get());
     layout->setStackingMode(QStackedLayout::StackAll);
     std::vector<std::function<void()>> refresh;
     for (const auto& child : stack.children) {
-        auto rendered = render(child);
+        auto rendered = render(child, group);
         // Give each layer a surface so overlapping text stays legible.
         rendered.widget->setAutoFillBackground(true);
         layout->addWidget(rendered.widget.release());
@@ -102,7 +107,7 @@ void update_text(QLabel& label, const Text& text, QFont font) {
 
 }
 
-Rendered render_slot(const Slot& slot) {
+Rendered render_slot(const Slot& slot, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QVBoxLayout(container.get());
     layout->setContentsMargins(0, 0, 0, 0);
@@ -111,7 +116,7 @@ Rendered render_slot(const Slot& slot) {
         container->hide();
     }
 
-    auto refresh = [layout, &slot, mounted = std::shared_ptr<const Component>{},
+    auto refresh = [layout, &slot, group, mounted = std::shared_ptr<const Component>{},
                     child_refresh = std::function<void()>{}]() mutable {
         auto child = slot.child();
         if (child == mounted) {
@@ -123,7 +128,7 @@ Rendered render_slot(const Slot& slot) {
 
         Rendered next;
         if (child) {
-            next = render(*child);
+            next = render(*child, group);
         }
         child_refresh = {};
         if (auto* previous = layout->itemAt(0)) {
@@ -146,23 +151,101 @@ Rendered render_slot(const Slot& slot) {
     return {std::move(container), std::move(refresh)};
 }
 
-Rendered render(const Component& component, int fallback_depth) {
+template <typename Widget, typename Control>
+Rendered render_boolean(const Control& control) {
+    auto widget = std::make_unique<Widget>();
+    widget->setCheckable(true);
+    auto refresh = [button = widget.get(), &control] {
+        button->setChecked(control.value);
+        if constexpr (std::same_as<Widget, QPushButton>) {
+            button->setText(control.value ? QStringLiteral("On") : QStringLiteral("Off"));
+        }
+    };
+    QObject::connect(widget.get(), &QAbstractButton::clicked, widget.get(),
+                     [refresh, &control](bool checked) {
+        auto change = control.on_change;
+        refresh();
+        if (change) {
+            change(checked);
+        }
+    });
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
+
+constexpr int unit_steps = 1000;
+
+int unit_position(float value) {
+    return qRound(ui::detail::unit_value(value) * unit_steps);
+}
+
+Rendered render_slider(const Slider& slider) {
+    auto widget = std::make_unique<QSlider>(Qt::Horizontal);
+    widget->setRange(0, unit_steps);
+    widget->setSingleStep(10);
+    auto refresh = [control = widget.get(), &slider] {
+        const QSignalBlocker block(control);
+        control->setValue(unit_position(slider.value));
+    };
+    QObject::connect(widget.get(), &QSlider::valueChanged, widget.get(),
+                     [refresh, &slider](int position) {
+        auto change = slider.on_change;
+        if (change) {
+            change(static_cast<float>(position) / unit_steps);
+        } else {
+            refresh();
+        }
+    });
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
+
+class ControlledRadioButton final : public QRadioButton {
+public:
+    using QRadioButton::QRadioButton;
+
+protected:
+    // Only a committed group value can change the checked state.
+    void nextCheckState() override {}
+};
+
+Rendered render_radio(RadioBinding binding) {
+    auto widget = std::make_unique<ControlledRadioButton>(QString::fromStdString(*binding.text));
+    widget->setAutoExclusive(false);
+    auto refresh = [button = widget.get(), selected = std::move(binding.selected)] {
+        button->setChecked(selected());
+    };
+    QObject::connect(widget.get(), &QRadioButton::clicked, widget.get(), std::move(binding.select));
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
+
+Rendered render(const Component& component, const RadioGroupView& group, int fallback_depth) {
+    if (group.bind) {
+        auto binding = group.bind(component);
+        if (binding.selected) {
+            return render_radio(std::move(binding));
+        }
+    }
+    if (auto nested = component.radio_group(); nested.children) {
+        return render_box(*nested.children, QBoxLayout::TopToBottom, nested);
+    }
     if (auto mount = component.mount()) {
         auto rendered = render(mount->root);
         mount->on_change = std::move(rendered.refresh);
         return {std::move(rendered.widget), [mount = std::move(mount)] {}};
     }
     if (const auto* row = component.get_if<Row>()) {
-        return render_box(row->children, QBoxLayout::LeftToRight);
+        return render_box(row->children, QBoxLayout::LeftToRight, group);
     }
     if (const auto* column = component.get_if<Column>()) {
-        return render_box(column->children, QBoxLayout::TopToBottom);
+        return render_box(column->children, QBoxLayout::TopToBottom, group);
     }
     if (const auto* stack = component.get_if<Stack>()) {
-        return render_stack(*stack);
+        return render_stack(*stack, group);
     }
     if (const auto* slot = component.get_if<Slot>()) {
-        return render_slot(*slot);
+        return render_slot(*slot, group);
     }
     if (component.get_if<Separator>()) {
         auto line = std::make_unique<QFrame>();
@@ -170,6 +253,23 @@ Rendered render(const Component& component, int fallback_depth) {
         line->setFrameShadow(QFrame::Sunken);
         line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         return {std::move(line)};
+    }
+    if (const auto* toggle = component.get_if<Toggle>()) {
+        return render_boolean<QPushButton>(*toggle);
+    }
+    if (const auto* checkbox = component.get_if<Checkbox>()) {
+        return render_boolean<QCheckBox>(*checkbox);
+    }
+    if (const auto* slider = component.get_if<Slider>()) {
+        return render_slider(*slider);
+    }
+    if (const auto* progress = component.get_if<ProgressBar>()) {
+        auto widget = std::make_unique<QProgressBar>();
+        widget->setTextVisible(false);
+        widget->setRange(0, unit_steps);
+        auto refresh = [bar = widget.get(), progress] { bar->setValue(unit_position(progress->value)); };
+        refresh();
+        return {std::move(widget), std::move(refresh)};
     }
     if (const auto* text = component.get_if<Text>()) {
         auto widget = std::make_unique<QLabel>();
@@ -199,7 +299,7 @@ Rendered render(const Component& component, int fallback_depth) {
         throw std::logic_error("Clockwork Qt fallback chain exceeds 32 steps");
     }
     auto fallback = std::make_shared<Component>(component.fallback());
-    auto rendered = render(*fallback, fallback_depth + 1);
+    auto rendered = render(*fallback, group, fallback_depth + 1);
     return {std::move(rendered.widget), [fallback, refresh = std::move(rendered.refresh)] { refresh(); }};
 }
 
