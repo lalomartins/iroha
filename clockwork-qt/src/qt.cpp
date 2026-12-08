@@ -3,6 +3,7 @@ module;
 #include <any>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <stdexcept>
 #include <string>
@@ -10,16 +11,21 @@ module;
 
 #include <QBoxLayout>
 #include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QFont>
 #include <QFrame>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStackedLayout>
 #include <QString>
+#include <QTextDocument>
 #include <QWidget>
 
 module clockwork.qt;
@@ -200,6 +206,82 @@ Rendered render_slider(const Slider& slider) {
     return {std::move(widget), std::move(refresh)};
 }
 
+Rendered render_text_input(const Input<>& input) {
+    if (input.lines <= 1) {
+        auto widget = std::make_unique<QLineEdit>();
+        QObject::connect(widget.get(), &QLineEdit::textEdited, widget.get(), [&input](const QString& next) {
+            if (auto change = input.on_change) {
+                change(next.toStdString());
+            }
+        });
+        auto refresh = [editor = widget.get(), &input, last = std::optional<std::string>{}]() mutable {
+            if (input.on_change || last != input.value) {
+                const auto next = QString::fromStdString(input.value);
+                if (editor->text() != next) {
+                    editor->setText(next);
+                }
+                last = input.value;
+            }
+        };
+        refresh();
+        return {std::move(widget), std::move(refresh)};
+    }
+
+    auto widget = std::make_unique<QPlainTextEdit>();
+    widget->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    widget->setMinimumHeight(input.lines * widget->fontMetrics().lineSpacing() +
+                             2 * widget->frameWidth() + qCeil(2 * widget->document()->documentMargin()));
+    QObject::connect(widget.get(), &QPlainTextEdit::textChanged, widget.get(),
+                     [editor = widget.get(), &input] {
+        if (auto change = input.on_change) {
+            change(editor->toPlainText().toStdString());
+        }
+    });
+    auto refresh = [editor = widget.get(), &input, last = std::optional<std::string>{}]() mutable {
+        if (input.on_change || last != input.value) {
+            const auto next = QString::fromStdString(input.value);
+            if (editor->toPlainText() != next) {
+                const QSignalBlocker block(editor);
+                editor->setPlainText(next);
+            }
+            last = input.value;
+        }
+    };
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
+
+template <typename T>
+Rendered render_number_input(const Input<T>& input) {
+    using Widget = std::conditional_t<std::same_as<T, int>, QSpinBox, QDoubleSpinBox>;
+    auto widget = std::make_unique<Widget>();
+    widget->setKeyboardTracking(false);
+    if constexpr (std::same_as<T, float>) {
+        widget->setDecimals(6);
+        widget->setSingleStep(0.1);
+    }
+    QObject::connect(widget.get(), &Widget::valueChanged, widget.get(), [&input](auto next) {
+        if (auto change = input.on_change) {
+            change(static_cast<T>(next));
+        }
+    });
+    auto refresh = [editor = widget.get(), &input, last = std::optional<T>{}]() mutable {
+        const auto next = input.bounded(input.value);
+        const QSignalBlocker block(editor);
+        if (editor->minimum() != input.min || editor->maximum() != input.max) {
+            editor->setRange(input.min, input.max);
+        }
+        if (input.on_change || last != next) {
+            if (static_cast<T>(editor->value()) != next) {
+                editor->setValue(next);
+            }
+            last = next;
+        }
+    };
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
+
 class ControlledRadioButton final : public QRadioButton {
 public:
     using QRadioButton::QRadioButton;
@@ -260,6 +342,15 @@ Rendered render(const Component& component, const RadioGroupView& group, int fal
     }
     if (const auto* checkbox = component.get_if<Checkbox>()) {
         return render_boolean<QCheckBox>(*checkbox);
+    }
+    if (const auto* input = component.get_if<Input<>>()) {
+        return render_text_input(*input);
+    }
+    if (const auto* input = component.get_if<Input<int>>()) {
+        return render_number_input(*input);
+    }
+    if (const auto* input = component.get_if<Input<float>>()) {
+        return render_number_input(*input);
     }
     if (const auto* slider = component.get_if<Slider>()) {
         return render_slider(*slider);

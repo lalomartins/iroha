@@ -110,6 +110,15 @@ const auto Gallery = Composite<GalleryState>{
                 Text{.text = "Slider"},
                 Slider{}.bind_two_way(ProgressM{}, context),
             }},
+            Row{.children = {
+                Text{.text = "Input"},
+                Column{.children = {
+                    Input<>{.value = "Text input."},
+                    Input<int>{.value = 5, .min = 0, .max = 10},
+                    Input<float>{.value = 0.5f, .min = 0.0f, .max = 1.0f},
+                    Input<>{.value = "Longer text.\n\nThis is a multi-line input.\n\nIt should wrap and scroll.", .lines = 5},
+                }},
+            }},
         }};
     }
 };

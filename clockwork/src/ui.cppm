@@ -4,6 +4,7 @@ module;
 #include <concepts>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <stdexcept>
@@ -495,6 +496,38 @@ struct Slider : detail::RequiredComponent {
     ComponentSubscriptions<Slider> subscriptions;
 
     void set(float next) { value = detail::unit_value(next); }
+};
+
+template <typename T = std::string>
+struct Input;
+
+template <>
+struct Input<std::string> : detail::RequiredComponent {
+    std::string value;
+    int lines = 1;
+    std::function<void(std::string)> on_change;
+    ComponentSubscriptions<Input> subscriptions;
+
+    void set(std::string next) { value = std::move(next); }
+};
+
+template <typename T>
+    requires (std::same_as<T, int> || std::same_as<T, float>)
+struct Input<T> : detail::RequiredComponent {
+    T value{};
+    T min = std::numeric_limits<T>::lowest();
+    T max = std::numeric_limits<T>::max();
+    std::function<void(T)> on_change;
+    ComponentSubscriptions<Input> subscriptions;
+
+    [[nodiscard]] T bounded(T next) const {
+        if (!(min <= max)) {
+            throw std::invalid_argument("Clockwork input minimum exceeds maximum or is NaN");
+        }
+        return next >= min ? (next <= max ? next : max) : min;
+    }
+
+    void set(T next) { value = bounded(next); }
 };
 
 template <typename T>
