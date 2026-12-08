@@ -231,7 +231,8 @@ Rendered render(const Component& component, const RadioGroupView& group, int fal
         return render_box(*nested.children, QBoxLayout::TopToBottom, nested);
     }
     if (auto mount = component.mount()) {
-        auto rendered = render(mount->root);
+        Rendered rendered;
+        mount->present([&] { rendered = render(mount->root); });
         mount->on_change = std::move(rendered.refresh);
         return {std::move(rendered.widget), [mount = std::move(mount)] {}};
     }

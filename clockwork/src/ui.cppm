@@ -310,6 +310,20 @@ struct RequiredComponent {
             }
         });
     }
+    template <typename Self, auto Member, typename Context,
+              typename Value = typename MemberValue<decltype(Member)>::type>
+        requires requires(Self& target, Context context, StateMember<Member> selector, Value value) {
+            requires std::same_as<decltype(target.value), Value>;
+            target.set(value);
+            target.on_change = std::function<void(Value)>{};
+            context.set_from_input(selector, std::move(value));
+        }
+    decltype(auto) bind_two_way(this Self&& target, StateMember<Member> selector, Context context) {
+        target.on_change = [selector, context = std::move(context)](Value value) {
+            context.set_from_input(selector, std::move(value));
+        };
+        return std::forward<Self>(target).bind(selector);
+    }
 };
 
 template <typename T>
@@ -325,6 +339,7 @@ struct StateEvent {
 template <typename T>
 struct MountState {
     std::shared_ptr<State<T>> state;
+    std::shared_ptr<bool> presenting;
 };
 
 }
@@ -663,6 +678,16 @@ public:
         }
     }
 
+    template <auto Member, typename Value>
+        requires requires(T& current, Value value) { current.*Member = std::move(value); }
+    void set_from_input(StateMember<Member>, Value value) const {
+        if (auto state = state_.lock(); state && !*state->presenting) {
+            state->state->update([value = std::move(value)](T& current) mutable {
+                current.*Member = std::move(value);
+            });
+        }
+    }
+
 private:
     std::weak_ptr<detail::MountState<T>> state_;
 };
@@ -672,6 +697,19 @@ struct CompositeMount {
     std::function<void()> on_change;
     std::shared_ptr<void> source;
     Subscription subscription;
+    std::shared_ptr<bool> presenting = detail::own<bool>(false);
+
+    // UIKit adapters wrap synchronous model-to-native writes in this scope.
+    template <typename Present>
+    void present(Present&& apply) const {
+        struct Restore {
+            bool& flag;
+            bool previous;
+            ~Restore() { flag = previous; }
+        };
+        const Restore restore{*presenting, std::exchange(*presenting, true)};
+        std::invoke(std::forward<Present>(apply));
+    }
 };
 
 template <typename T>
@@ -695,9 +733,14 @@ private:
 
         [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
             auto source = state ? state : detail::own<State<T>>(T{});
-            auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source});
+            auto presenting = detail::own<bool>(false);
+            auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source, presenting});
             auto mounted = detail::own<CompositeMount>(
-                CompositeMount{.root = build(CompositeContext<T>{context}), .source = std::move(context)});
+                CompositeMount{
+                    .root = build(CompositeContext<T>{context}),
+                    .source = std::move(context),
+                    .presenting = std::move(presenting),
+                });
             auto deliver = [weak = std::weak_ptr<CompositeMount>{mounted}, hook = notify](const StateUpdate<T>& update) {
                 if (auto mount = weak.lock()) {
                     mount->root.notify(update);
@@ -705,7 +748,7 @@ private:
                         hook(*update.current);
                     }
                     if (mount->on_change) {
-                        mount->on_change();
+                        mount->present(mount->on_change);
                     }
                 }
             };

@@ -76,11 +76,11 @@ const auto Gallery = Composite<GalleryState>{
                 Column{.children = {
                     Row{.children = {
                         Text{.text = "Toggle"},
-                        Toggle{.on_change = set_toggle}.bind(ToggleM{}),
+                        Toggle{}.bind_two_way(ToggleM{}, context),
                     }},
                     Row{.children = {
                         Text{.text = "Checkbox"},
-                        Checkbox{.on_change = set_toggle}.bind(ToggleM{}),
+                        Checkbox{}.bind_two_way(ToggleM{}, context),
                     }},
                     RadioGroup<int>{
                         .value = 1,
@@ -108,11 +108,7 @@ const auto Gallery = Composite<GalleryState>{
             }},
             Row{.children = {
                 Text{.text = "Slider"},
-                Slider{.on_change = [context](float value) {
-                    context.update([value](GalleryState& current) {
-                        current.progress = value;
-                    });
-                }}.bind(ProgressM{}),
+                Slider{}.bind_two_way(ProgressM{}, context),
             }},
         }};
     }
