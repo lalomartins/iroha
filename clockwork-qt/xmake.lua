@@ -1,4 +1,6 @@
-add_requires("catch2 3.x")
+if not has_config("clockwork-sdk") then
+    add_requires("catch2 3.x")
+end
 
 target("clockwork-qt")
     add_rules("qt.static")
@@ -8,6 +10,7 @@ target("clockwork-qt")
     add_deps("clockwork")
     add_frameworks("QtWidgets", "QtGui", "QtCore")
 
+if not has_config("clockwork-sdk") then
 target("clockwork-qt-tests")
     add_rules("qt.console")
     set_default(false)
@@ -27,3 +30,4 @@ target("clockwork-qt-demo")
     add_files("demo/**.cpp")
     add_deps("clockwork-gallery", "clockwork-counter-demo")
     add_deps("clockwork-qt")
+end

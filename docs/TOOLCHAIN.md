@@ -22,6 +22,21 @@ xmake project -k compile_commands
 
 Do not migrate the repository to CMake just because a third-party library uses CMake internally. A package can use its upstream build system. Prefer reliable upstream libraries for hard infrastructure problems; do not reimplement Unicode algorithms or OS integration as an exercise.
 
+## Publishing Clockwork for local consumers
+
+From Iroha, run `./publish-clockwork.ps1` in PowerShell to build and install
+Clockwork and its Qt adapter under `build/sdk`. Repeat after changing either
+library. The script uses a separate Xmake configuration and defaults to Windows
+x64 release. Use `-Platform`, `-Architecture`, `-Mode`, or
+`-ConfigureOptions` to select a different build or Qt kit.
+
+Consumers include `clockwork-packages.lua` from the SDK directory and use
+`add_requires` and `add_packages` for the installed libraries. Xmake compiles
+the published module interfaces with the consumer's compiler. Build the SDK
+and consumer with compatible toolchains, runtime libraries, and Qt kits.
+Yordai looks for the default SDK in the sibling Iroha checkout and accepts an
+absolute `IROHA_SDK` override.
+
 ## Provisional dependencies
 
 - Qt for a first proof of concept Clockwork UIKit implementation. Do not assume that Qt is a permanent dependency; it is a temporary expedient for prototyping. The Qt build is a known pain point; do not introduce additional complexity or obscure the actual build requirements.

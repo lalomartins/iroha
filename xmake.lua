@@ -6,9 +6,18 @@ add_rules("plugin.compile_commands.autoupdate")
 
 set_policy("package.requires_lock", true)
 
+option("clockwork-sdk")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Configure the Clockwork libraries for SDK publishing")
+option_end()
+
 if is_plat("android") then
     add_cxxflags("-fPIC")
 end
 
 includes("build-rules/qt-android-apk.lua")
-includes("clockwork", "clockwork-qt", "playground")
+includes("clockwork", "clockwork-qt")
+if not has_config("clockwork-sdk") then
+    includes("playground")
+end
