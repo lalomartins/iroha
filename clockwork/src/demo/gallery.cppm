@@ -76,13 +76,11 @@ const auto Gallery = Composite<GalleryState>{
                 Column{.children = {
                     Row{.children = {
                         Text{.text = "Toggle"},
-                        Toggle{.on_change = set_toggle}.watch(
-                            ToggleM{}, [](Toggle& target, bool value) { target.set(value); }),
+                        Toggle{.on_change = set_toggle}.bind(ToggleM{}),
                     }},
                     Row{.children = {
                         Text{.text = "Checkbox"},
-                        Checkbox{.on_change = set_toggle}.watch(
-                            ToggleM{}, [](Checkbox& target, bool value) { target.set(value); }),
+                        Checkbox{.on_change = set_toggle}.bind(ToggleM{}),
                     }},
                     RadioGroup<int>{
                         .value = 1,
@@ -106,8 +104,7 @@ const auto Gallery = Composite<GalleryState>{
             }},
             Row{.children = {
                 Text{.text = "Progress"},
-                ProgressBar{}.watch(
-                    ProgressM{}, [](ProgressBar& target, float value) { target.set(value); }),
+                ProgressBar{}.bind(ProgressM{}),
             }},
             Row{.children = {
                 Text{.text = "Slider"},
@@ -115,7 +112,7 @@ const auto Gallery = Composite<GalleryState>{
                     context.update([value](GalleryState& current) {
                         current.progress = value;
                     });
-                }}.watch(ProgressM{}, [](Slider& target, float value) { target.set(value); }),
+                }}.bind(ProgressM{}),
             }},
         }};
     }

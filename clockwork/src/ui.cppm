@@ -293,6 +293,23 @@ struct RequiredComponent {
         target.subscriptions.add(selector, std::move(handler));
         return std::forward<Self>(target);
     }
+    template <typename Self, auto Member, typename Value = typename MemberValue<decltype(Member)>::type>
+        requires (requires(Self& target, const Value& value) {
+            requires std::same_as<decltype(target.value), Value>;
+            target.set(value);
+        } || requires(Self& target, const Value& value) {
+            requires std::same_as<decltype(target.text), Value>;
+            target.set_text(value);
+        })
+    decltype(auto) bind(this Self&& target, StateMember<Member> selector) {
+        return std::forward<Self>(target).watch(selector, [](auto& widget, const Value& value) {
+            if constexpr (requires { widget.set(value); }) {
+                widget.set(value);
+            } else {
+                widget.set_text(value);
+            }
+        });
+    }
 };
 
 template <typename T>
