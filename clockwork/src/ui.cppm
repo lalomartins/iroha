@@ -43,6 +43,9 @@ private:
 template <typename T>
 class StateProjection;
 
+template <typename T>
+class StateSource;
+
 }
 
 namespace clockwork::ui::detail {
@@ -256,6 +259,9 @@ private:
     template <typename>
     friend class State;
 
+    template <typename>
+    friend class StateSource;
+
     explicit StateProjection(std::shared_ptr<const T> initial) : state_(std::move(initial)) {}
 
     mutable State<T> state_;
@@ -276,6 +282,65 @@ auto State<T>::sub(Pointer member) {
     }
     return std::shared_ptr<const Projection>{std::move(child)};
 }
+
+// A mountable source reads snapshots and routes writes to the owning State.
+template <typename T>
+class StateSource {
+public:
+    StateSource() = default;
+    explicit StateSource(std::shared_ptr<State<T>> state) : read_(std::move(state)) {}
+
+    explicit operator bool() const { return static_cast<bool>(read_); }
+
+    [[nodiscard]] auto snapshot() const { return read_->snapshot(); }
+
+    [[nodiscard]] Subscription subscribe(WholeState<T> selector,
+                                         std::function<void(const StateUpdate<T>&)> handler) const {
+        return read_->subscribe(selector, std::move(handler));
+    }
+
+    void emit(T next) const {
+        if (write_) {
+            if constexpr (std::is_move_assignable_v<T>) {
+                update([value = std::move(next)](T& current) mutable { current = std::move(value); });
+            } else {
+                throw std::logic_error("Clockwork projected values must be assignable");
+            }
+        } else {
+            read_->emit(std::move(next));
+        }
+    }
+
+    template <typename Update>
+        requires std::same_as<std::invoke_result_t<Update&, T&>, void>
+    void update(Update update) const {
+        if (write_) {
+            write_(std::move(update));
+        } else {
+            read_->update(std::move(update));
+        }
+    }
+
+    template <auto Member>
+        requires requires(T& current) { current.*Member = std::move(current.*Member); }
+    [[nodiscard]] auto project(StateMember<Member>) const {
+        using Value = typename detail::MemberValue<decltype(Member)>::type;
+        auto projection = read_->template sub<Member>();
+        StateSource<Value> child{std::shared_ptr<State<Value>>{projection, &projection->state_}};
+        child.write_ = [parent = *this](typename StateSource<Value>::Edit edit) {
+            parent.update([edit = std::move(edit)](T& current) mutable { edit(current.*Member); });
+        };
+        return child;
+    }
+
+private:
+    template <typename>
+    friend class StateSource;
+
+    using Edit = std::move_only_function<void(T&)>;
+    std::shared_ptr<State<T>> read_;
+    std::function<void(Edit)> write_;
+};
 
 class Component;
 struct CompositeMount;
@@ -339,7 +404,7 @@ struct StateEvent {
 
 template <typename T>
 struct MountState {
-    std::shared_ptr<State<T>> state;
+    StateSource<T> state;
     std::shared_ptr<bool> presenting;
 };
 
@@ -454,10 +519,11 @@ struct Text : detail::RequiredComponent {
 struct Button : detail::RequiredComponent {
     std::string text;
     std::function<void()> on_click;
+    bool enabled = true;
     ComponentSubscriptions<Button> subscriptions;
 
     void activate() const {
-        if (on_click) {
+        if (enabled && on_click) {
             on_click();
         }
     }
@@ -658,29 +724,30 @@ struct RadioGroup : detail::RequiredComponent {
     }
 };
 
-struct Slot : detail::RequiredComponent {
-    Slot() = default;
-    Slot(const Slot& other) : subscriptions(other.subscriptions),
-        child_(other.child_ ? detail::own<Component>(*other.child_) : nullptr),
-        needs_initial_update_(other.needs_initial_update_) {}
-    Slot(Slot&&) noexcept = default;
-    Slot& operator=(Slot&&) noexcept = default;
-    Slot& operator=(const Slot& other) { return *this = Slot(other); }
+namespace detail {
 
-    ComponentSubscriptions<Slot> subscriptions;
+// Copies get independent components while a mounted child keeps a stable identity.
+class SlotChild {
+public:
+    SlotChild() = default;
 
-    [[nodiscard]] bool empty() const { return !child_; }
-    [[nodiscard]] std::shared_ptr<const Component> child() const { return child_; }
-    void clear() { child_.reset(); }
-    void set_child(Component child) {
-        child_ = detail::own<Component>(std::move(child));
-        needs_initial_update_ = true;
-    }
+    template <typename T>
+        requires (!std::same_as<std::remove_cvref_t<T>, SlotChild> && std::constructible_from<Component, T>)
+    SlotChild(T&& child) : child_(own<Component>(std::forward<T>(child))), needs_initial_update_(true) {}
 
-    void notify_children(const detail::StateEvent& event) {
+    SlotChild(const SlotChild& other)
+        : child_(other.child_ ? own<Component>(*other.child_) : nullptr),
+          needs_initial_update_(other.needs_initial_update_) {}
+    SlotChild(SlotChild&&) noexcept = default;
+    SlotChild& operator=(SlotChild&&) noexcept = default;
+    SlotChild& operator=(const SlotChild& other) { return *this = SlotChild(other); }
+
+    [[nodiscard]] std::shared_ptr<const Component> operator()() const { return child_; }
+
+    void notify(const StateEvent& event) {
         if (child_) {
             if (std::exchange(needs_initial_update_, false) && !event.initial) {
-                child_->notify(detail::StateEvent{event.snapshots, true});
+                child_->notify(StateEvent{event.snapshots, true});
             } else {
                 child_->notify(event);
             }
@@ -692,14 +759,39 @@ private:
     bool needs_initial_update_ = false;
 };
 
+}
+
+struct Slot : detail::RequiredComponent {
+    detail::SlotChild child;
+    ComponentSubscriptions<Slot> subscriptions;
+
+    [[nodiscard]] bool empty() const { return !child(); }
+    void clear() { child = {}; }
+    void set_child(Component next) { child = std::move(next); }
+
+    void notify_children(const detail::StateEvent& event) { child.notify(event); }
+};
+
 template <typename T>
 class CompositeContext {
 public:
     explicit CompositeContext(std::weak_ptr<detail::MountState<T>> state) : state_(std::move(state)) {}
 
+    [[nodiscard]] StateSource<T> state() const {
+        if (auto mount = state_.lock()) {
+            return mount->state;
+        }
+        throw std::logic_error("Clockwork context is no longer mounted");
+    }
+
+    template <auto Member>
+    [[nodiscard]] auto project(StateMember<Member> member) const {
+        return state().project(member);
+    }
+
     void emit(T next) const {
         if (auto state = state_.lock()) {
-            state->state->emit(std::move(next));
+            state->state.emit(std::move(next));
         }
     }
 
@@ -707,7 +799,7 @@ public:
         requires std::same_as<std::invoke_result_t<Update&, T&>, void>
     void update(Update update) const {
         if (auto state = state_.lock()) {
-            state->state->update(std::move(update));
+            state->state.update(std::move(update));
         }
     }
 
@@ -715,7 +807,7 @@ public:
         requires requires(T& current, Value value) { current.*Member = std::move(value); }
     void set_from_input(StateMember<Member>, Value value) const {
         if (auto state = state_.lock(); state && !*state->presenting) {
-            state->state->update([value = std::move(value)](T& current) mutable {
+            state->state.update([value = std::move(value)](T& current) mutable {
                 current.*Member = std::move(value);
             });
         }
@@ -751,10 +843,24 @@ struct Composite {
     std::function<void(const T&)> notify;
 
     [[nodiscard]] Component operator()() const {
-        return with(nullptr);
+        return with(StateSource<T>{});
+    }
+
+    [[nodiscard]] Component operator()(const CompositeContext<T>& context) const {
+        return with(context.state());
+    }
+
+    template <typename Parent, auto Member>
+        requires std::same_as<typename detail::MemberValue<decltype(Member)>::type, T>
+    [[nodiscard]] Component operator()(const CompositeContext<Parent>& context, StateMember<Member> member) const {
+        return with(context.project(member));
     }
 
     [[nodiscard]] Component with(std::shared_ptr<State<T>> source) const {
+        return with(StateSource<T>{std::move(source)});
+    }
+
+    [[nodiscard]] Component with(StateSource<T> source) const {
         return Mountable{.build = build, .notify = notify, .state = std::move(source)};
     }
 
@@ -762,10 +868,10 @@ private:
     struct Mountable : detail::RequiredComponent {
         std::function<Component(CompositeContext<T>)> build;
         std::function<void(const T&)> notify;
-        std::shared_ptr<State<T>> state;
+        StateSource<T> state;
 
         [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
-            auto source = state ? state : detail::own<State<T>>(T{});
+            auto source = state ? state : StateSource<T>{detail::own<State<T>>(T{})};
             auto presenting = detail::own<bool>(false);
             auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source, presenting});
             auto mounted = detail::own<CompositeMount>(
@@ -785,8 +891,8 @@ private:
                     }
                 }
             };
-            mounted->subscription = source->subscribe(WholeState<T>{}, deliver);
-            deliver({nullptr, source->snapshot()});
+            mounted->subscription = source.subscribe(WholeState<T>{}, deliver);
+            deliver({nullptr, source.snapshot()});
             return mounted;
         }
     };

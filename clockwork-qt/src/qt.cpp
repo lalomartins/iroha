@@ -382,7 +382,8 @@ Rendered render(const Component& component, const RadioGroupView& group, int fal
         });
         auto refresh = [widget = widget.get(), button, callback] {
             widget->setText(QString::fromStdString(button->text));
-            *callback = button->on_click;
+            widget->setEnabled(button->enabled);
+            *callback = button->enabled ? button->on_click : std::function<void()>{};
         };
         refresh();
         return {std::move(widget), std::move(refresh)};
