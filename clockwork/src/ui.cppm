@@ -529,6 +529,22 @@ struct Button : detail::RequiredComponent {
     }
 };
 
+enum class Icons { back, forward };
+
+struct IconButton : detail::RequiredComponent {
+    Icons icon;
+    std::string label;
+    std::function<void()> on_click;
+    bool enabled = true;
+    ComponentSubscriptions<IconButton> subscriptions;
+
+    void activate() const {
+        if (enabled && on_click) {
+            on_click();
+        }
+    }
+};
+
 template <typename Widget>
 struct BooleanControl : detail::RequiredComponent {
     bool value = false;

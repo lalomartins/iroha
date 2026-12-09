@@ -24,8 +24,11 @@ module;
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedLayout>
+#include <QStyle>
+#include <QStyleOption>
 #include <QString>
 #include <QTextDocument>
+#include <QToolButton>
 #include <QWidget>
 
 module clockwork.qt;
@@ -43,6 +46,30 @@ struct Rendered {
 };
 
 Rendered render(const Component& component, const RadioGroupView& group = {}, int fallback_depth = 0);
+
+Rendered render_icon_button(const IconButton& button) {
+    auto widget = std::make_unique<QToolButton>();
+    auto callback = std::make_shared<std::function<void()>>();
+    QObject::connect(widget.get(), &QToolButton::clicked, widget.get(), [callback] {
+        const auto invoke = *callback;
+        if (invoke) {
+            invoke();
+        }
+    });
+    auto refresh = [widget = widget.get(), &button, callback] {
+        QStyleOption option;
+        option.initFrom(widget);
+        const auto pixmap = button.icon == Icons::back ? QStyle::SP_ArrowBack : QStyle::SP_ArrowForward;
+        widget->setIcon(widget->style()->standardIcon(pixmap, &option, widget));
+        const auto label = QString::fromStdString(button.label);
+        widget->setAccessibleName(label);
+        widget->setToolTip(label);
+        widget->setEnabled(button.enabled);
+        *callback = button.enabled ? button.on_click : std::function<void()>{};
+    };
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
 
 Rendered render_box(const std::vector<Component>& children,
                     QBoxLayout::Direction direction, const RadioGroupView& group) {
@@ -370,6 +397,9 @@ Rendered render(const Component& component, const RadioGroupView& group, int fal
         auto refresh = [label = widget.get(), text, font = widget->font()] { update_text(*label, *text, font); };
         refresh();
         return {std::move(widget), refresh};
+    }
+    if (const auto* button = component.get_if<IconButton>()) {
+        return render_icon_button(*button);
     }
     if (const auto* button = component.get_if<Button>()) {
         auto widget = std::make_unique<QPushButton>();
