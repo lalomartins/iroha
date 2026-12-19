@@ -23,7 +23,15 @@ Prefer orthogonality, explicit contracts and composition. A plane is not a layer
 
 Provide meaningful operations and inspectable state, rather than requiring tools to reconstruct intent from opaque representations. Axiom and Agatha should benefit from the same runtime capabilities used by the applications. Keep the general mechanism separate from domain-specific policy.
 
-## Future Iroha runtime — not stage 1 work
+## Iroha's core object model
+
+The `iroha` C++ library implements entities, components, payloads and behaviors (ECPB). An entity has a 32-bit generational handle and may exist independently of components or payloads. Handles are invalidated on destruction, and exhausted generations are retired. Each component type has a registered definition containing its behavior contract and payload requirements. An entity can have one instance of each component type.
+
+Payloads are stored in per-type tables keyed by the entity and an optional component ID. Shared payloads belong to the entity and may be created independently or by a component's requirements. A component instance with owned payloads receives a unique ID. Component destruction removes only its owned payloads, while entity destruction removes all its components and payloads. Failed component construction removes any payloads created by that attempt.
+
+Only handle and component ID allocation are synchronized in this first slice. Component and payload tables require serialized access.
+
+## Future Iroha runtime
 
 Iroha is a living environment, not just a launcher or an application framework. A world persists across sessions. Objects have stable identities, persistent references, structure and behavior. Classes, traits, services (including singletons) and their behavior associations are declared separately from executable behavior.
 

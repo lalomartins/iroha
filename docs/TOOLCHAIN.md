@@ -4,7 +4,7 @@
 
 Use Xmake for the C++ monorepo, with Xrepo and external package-manager integration where needed. The initial environment is Windows; maintain a path to Linux and eventual mobile builds. C++23 is the proposed initial standard, subject to actual compiler/library support. MSVC or Clang are candidates; inspect the configured toolchain rather than assuming either. Zed + clangd is the intended editor workflow, supported by a compilation database. No dependency on an IDE-specific project format.
 
-The root build includes module-local `xmake.lua` files. Initial modules are `clockwork/` (library), `ogma/` (application when started), and a playground/demo target for exercising Clockwork. Add projects when needed, not empty scaffolding for the roadmap. `iroha` as the repository name does not imply that a runtime target already exists. Static Clockwork linking is an initial choice, not a permanent ABI decision.
+The root build includes module-local `xmake.lua` files. Current targets include the `iroha/` ECPB core library, `clockwork/` library and a playground/demo target for exercising Clockwork. Add projects when needed, not empty scaffolding for the roadmap. Static library linking is an initial choice, not a permanent ABI decision.
 
 Use named targets and `add_deps` for internal dependencies; export public include paths deliberately. Keep external dependencies with their consumers where practical. Explicit root `includes` are preferred over recursive automatic discovery. Use Xmake's lockfile policy and commit its generated dependency lockfile when supported by the actual setup. Generate `compile_commands.json` for clangd, and keep generated build products and local configuration out of version control.
 
@@ -12,6 +12,8 @@ Typical root commands (verify target names against the checkout):
 
 ```sh
 xmake
+xmake build iroha
+xmake test iroha-tests/default
 xmake build clockwork
 xmake build clockwork-demo
 xmake run clockwork-demo
