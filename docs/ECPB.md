@@ -126,7 +126,7 @@ Given an entity handle, you can retrieve one of its existing components with `fi
 ## 4. Observe payload changes
 
 ```cpp
-observe<Name>(entity, [](const Event<Name>& event) {
+observe<Name>(entity, [](const StateEvent<Name>& event) {
     if (const auto* greeter = find_component<Greeter>(event.receiver)) {
         component_behaviors<Greeter>().greet(*greeter);
     }
@@ -176,24 +176,47 @@ destroy_entity(entity);
 
 This destroys all of its remaining components and payloads and releases the entity handle. The old handle becomes invalid. A subsequent entity allocation may reuse the handle's slot with a new generation, protecting lookups from stale handles.
 
+## General events
+
+An `Event<T>` contains the originating Entity (`emitter`), the receiving Entity (`receiver`), and immutable typed event data (`std::shared_ptr<const T> data`). Event data can be an ordinary C++ type, without being registered or stored as a Payload on the emitter.
+
+```cpp
+Entity entity = create_entity();
+
+struct DamageTaken {
+    int amount;
+};
+
+listen<DamageTaken>(entity, [](const Event<DamageTaken>& event) {
+    std::cout << event.data->amount << '\n';
+});
+
+emit<DamageTaken>(entity, {20});
+destroy_entity(entity);
+```
+
+`listen<T>()` registers a typed event listener on an Entity, automatically creating its Observable Component if needed. `emit<T>()` delivers the event to matching listeners, including on propagating ancestors. Any Behavior can emit an event. Remove a listener by passing its returned ID and Entity to `unobserve()`.
+
 ## Observables and partial updates
 
-Observers are stored in an entity's `Observers` shared payload. Registering an observer creates that payload if needed. An observation belongs to the receiving entity, so it can also observe events propagated from descendants that have the relevant data.
+The built-in `Observable` Component requires the `Observers` shared payload. You can create it explicitly with `create_component<Observable>(entity)`, or let `observe()` create it automatically. An observation belongs to the receiving entity, so it can also observe events propagated from descendants that have the relevant data.
+
+Destroying the Observable Component deactivates delivery on that entity. Its shared observer registry survives, following the usual shared payload lifetime rules. Recreating the Component reactivates the existing registrations; `unobserve()` can remove registrations while the Component is absent.
 
 ```cpp
 Entity entity = create_entity();
 create_payload<Name>(entity);
 
-auto observer = observe<Name>(entity, [](const Event<Name>& event) {
-    std::cout << event.previous->value << " -> " << event.current->value << '\n';
+auto observer = observe<Name>(entity, [](const StateEvent<Name>& event) {
+    std::cout << event.data->previous->value << " -> " << event.data->current->value << '\n';
 });
 
-emit<Name>(entity, Name{"another name"});
+emit_state<Name>(entity, Name{"another name"});
 
 unobserve(entity, observer);
 ```
 
-An `Event<T>` contains the originating entity (`emitter`), the receiving entity (`receiver`), and immutable previous and current snapshots (`std::shared_ptr<const T>`). Their values remain available even if the live payload changes again. An explicit emission commits a complete replacement before calling any observer. Direct assignment through a mutable payload pointer remains available for silent changes.
+A `StateEvent<T>` is an alias for `Event<PayloadChanged<T>>`. Its event data contains immutable previous and current Payload snapshots (`std::shared_ptr<const T>`). Their values remain available even if the live Payload changes again. `observe<T>()` is shorthand for `listen<PayloadChanged<T>>()`. The unconditional `emit_state<T>()` operation commits a complete replacement before emitting the state event. Direct assignment through a mutable Payload pointer remains available for silent changes.
 
 Use `set<T>()` for change-aware assignment. Passing the very same stored payload object is a no-op. If the type supports equality, a distinct but equal object is also a no-op. Otherwise, a distinct object is considered a change. A changed value is always committed, with event snapshots and delivery only when a matching observer exists on the entity or along its propagating parent chain.
 
@@ -202,7 +225,7 @@ set<Name>(entity, Name{"another name"}); // Equal to the last emitted value.
 set<Name>(entity, Name{"a new name"});
 ```
 
-This prevents feedback loops in which an observer writes the value it just received. Use `emit<T>()` when an event should be delivered even if the value compares equal.
+This prevents feedback loops in which an observer writes the value it just received. Use `emit_state<T>()` when a state event should be delivered even if the value compares equal.
 
 To modify selected fields, use a copy-and-edit operation.
 
@@ -237,12 +260,12 @@ Entity child = create_entity();
 create_payload<Name>(child, "child");
 
 set_parent(child, parent);
-observe<Name>(parent, [](const Event<Name>& event) {
+observe<Name>(parent, [](const StateEvent<Name>& event) {
     // event.emitter is child; event.receiver is parent.
-    std::cout << event.current->value << '\n';
+    std::cout << event.data->current->value << '\n';
 });
 
-emit<Name>(child, Name{"new name"});
+emit_state<Name>(child, Name{"new name"});
 ```
 
 `set_parent` creates any missing hierarchy components and updates both sides of the relationship. `get<Parent>(child)->entity` is the optional parent identity, and `get<Children>(parent)->entities` contains the child identities. Reparenting removes the previous link, and cyclic relationships are rejected. Use `clear_parent(child)` to detach an entity.
@@ -314,9 +337,11 @@ An initializer that throws also removes its component instance and newly constru
 | `clear_parent(child)` | Detach a child from its parent |
 | `destroy_tree(root)` | Destroy an entity and its descendant tree |
 | `Factory<Args...>` | Construct an Entity; `apply(entity, args...)` populates an existing Entity |
-| `observe<T>(entity, behavior)` | Register an event behavior and return its observer ID |
+| `listen<T>(entity, behavior)` | Listen for general typed events and return an observer ID |
+| `observe<T>(entity, behavior)` | Listen for changes to a Payload of type `T` |
 | `unobserve(entity, id)` | Remove a registered observer |
-| `emit<T>(entity, payload)` | Replace a shared payload and deliver an event |
+| `emit<T>(entity, data)` | Deliver a general typed event |
+| `emit_state<T>(entity, payload)` | Replace a shared Payload unconditionally and deliver its state change event |
 | `set<T>(entity, payload)` | Replace a shared payload if changed and notify matching observers |
 | `update<T>(entity, edit)` | Copy and edit the latest shared payload, then apply change-aware set semantics |
 

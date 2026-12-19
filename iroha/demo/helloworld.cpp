@@ -55,7 +55,7 @@ int main() {
     create_component<Greeter>(entity);
     const auto& renamer = create_component<Renamer>(entity);
 
-    observe<Name>(entity, [](const Event<Name>& event) {
+    observe<Name>(entity, [](const StateEvent<Name>& event) {
         if (const auto* greeter = find_component<Greeter>(event.receiver)) {
             component_behaviors<Greeter>().greet(*greeter);
         }

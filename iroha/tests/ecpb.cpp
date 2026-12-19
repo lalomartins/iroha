@@ -285,6 +285,108 @@ struct IdentityOnly {
     int value;
 };
 
+struct Hit {
+    int amount;
+};
+
+struct Attacker {
+    Behavior<void(const Component&, int)> attack;
+};
+
+void general_events() {
+    define(ComponentDefinition<Attacker>{
+        .behaviors = {[](const Component& self, int amount) {
+            emit<Hit>(self.entity(), {amount});
+        }}
+    });
+    const auto parent = create_entity();
+    const auto child = create_entity();
+    set_parent(child, parent);
+    const auto& attacker = create_component<Attacker>(child);
+
+    std::vector<Event<Hit>> hits;
+    listen<Hit>(parent, [&](const Event<Hit>& event) { hits.push_back(event); });
+    component_behaviors<Attacker>().attack(attacker, 5);
+    check(hits.size() == 1 && hits[0].emitter == child && hits[0].receiver == parent
+        && hits[0].data->amount == 5, "Component could not emit an unrelated event");
+    check(!find_component<Observable>(child) && !get<Hit>(child) && !is_payload_registered<Hit>(),
+        "Emitting an event created a payload or required an Observable on the emitter");
+
+    hits.clear();
+    listen<Hit>(child, [&](const Event<Hit>& event) {
+        hits.push_back(event);
+        if (event.data->amount == 7) emit<Hit>(child, {8});
+    });
+    component_behaviors<Attacker>().attack(attacker, 7);
+    check(hits.size() == 4 && hits[0].receiver == child && hits[1].receiver == parent
+        && hits[2].receiver == child && hits[3].receiver == parent,
+        "Nested general events did not propagate in order");
+    check(hits[0].data == hits[1].data && hits[0].data->amount == 7
+        && hits[2].data == hits[3].data && hits[2].data->amount == 8,
+        "Generic event data changed during propagation");
+
+    create_payload<ObservableState>(child);
+    int general_calls = 0;
+    int state_calls = 0;
+    std::shared_ptr<const PayloadChanged<ObservableState>> state_change;
+    listen<ObservableState>(child, [&](const Event<ObservableState>& event) {
+        ++general_calls;
+        check(event.data->count == 42, "Wrong general event data");
+    });
+    observe<ObservableState>(child, [&](const StateEvent<ObservableState>& event) {
+        ++state_calls;
+        state_change = event.data;
+    });
+    listen<PayloadChanged<ObservableState>>(child, [&](const StateEvent<ObservableState>& event) {
+        check(event.data == state_change, "State observation used a different event pipeline");
+    });
+    emit<ObservableState>(child, {42, "event"});
+    check(general_calls == 1 && state_calls == 0 && get<ObservableState>(child)->count == 0,
+        "General event replaced state or triggered its observer");
+    emit_state<ObservableState>(child, {1, "state"});
+    check(general_calls == 1 && state_calls == 1 && get<ObservableState>(child)->count == 1
+        && state_change->previous->count == 0 && state_change->current->count == 1,
+        "State emission triggered an unrelated listener or failed to commit");
+
+    set_parent(child, parent, false);
+    hits.clear();
+    emit<Hit>(child, {9});
+    check(hits.size() == 1 && hits[0].receiver == child, "General event ignored propagation flag");
+    destroy_entity(child);
+    check(hits[0].data->amount == 9, "Event data expired with its emitter");
+    expect_throw<std::invalid_argument>([&] { emit<Hit>(child, {10}); });
+    destroy_entity(parent);
+}
+
+void observable_component() {
+    const auto entity = create_entity();
+    create_payload<ObservableState>(entity);
+    check(!find_component<Observable>(entity) && !get<Observers>(entity),
+        "Entity unexpectedly started Observable");
+
+    int deliveries = 0;
+    auto observer = observe<ObservableState>(entity, [&](const StateEvent<ObservableState>&) {
+        ++deliveries;
+    });
+    auto* observable = find_component<Observable>(entity);
+    auto* registry = get<Observers>(entity);
+    check(observable && !observable->id() && observable->shared<Observers>() == registry,
+        "observe did not create the Observable component and shared registry");
+    emit_state<ObservableState>(entity, {1, "active"});
+    check(deliveries == 1, "Observable did not deliver");
+
+    destroy_component<Observable>(entity);
+    emit_state<ObservableState>(entity, {2, "inactive"});
+    check(deliveries == 1 && get<Observers>(entity) == registry && get<ObservableState>(entity)->count == 2,
+        "Removing Observable changed shared payload ownership or delivered an event");
+
+    create_component<Observable>(entity);
+    emit_state<ObservableState>(entity, {3, "reactivated"});
+    check(deliveries == 2, "Recreated Observable did not reuse its shared registry");
+    check(unobserve(entity, observer), "Observer registration was lost");
+    destroy_entity(entity);
+}
+
 void observable_hierarchy() {
     Entity root = create_entity();
     Entity parent = create_entity();
@@ -300,16 +402,16 @@ void observable_hierarchy() {
     expect_throw<std::invalid_argument>([&] { set_parent(child, child); });
     create_payload<ObservableState>(child);
 
-    std::vector<Event<ObservableState>> events;
-    auto record = [&](const Event<ObservableState>& event) {
+    std::vector<StateEvent<ObservableState>> events;
+    auto record = [&](const StateEvent<ObservableState>& event) {
         events.push_back(event);
         check(event.emitter == child, "Propagation changed emitter");
-        check(get<ObservableState>(child)->count == event.current->count,
+        check(get<ObservableState>(child)->count == event.data->current->count,
             "Observer saw an uncommitted or out-of-order value");
     };
-    auto local = observe<ObservableState>(child, [&](const Event<ObservableState>& event) {
+    auto local = observe<ObservableState>(child, [&](const StateEvent<ObservableState>& event) {
         record(event);
-        if (event.current->count == 1) {
+        if (event.data->current->count == 1) {
             update<ObservableState>(child, [](auto& next) { ++next.count; });
             update<ObservableState>(child, [](auto& next) { next.label = "updated"; });
         }
@@ -318,33 +420,33 @@ void observable_hierarchy() {
     observe<ObservableState>(root, record);
     get<ObservableState>(child)->label = "silent";
     check(events.empty(), "Direct assignment emitted an event");
-    emit<ObservableState>(child, {1, "silent"});
+    emit_state<ObservableState>(child, {1, "silent"});
     check(events.size() == 9, "Nested updates did not propagate in order");
     for (std::size_t i = 0; i < events.size(); i += 3) {
         check(events[i].receiver == child && events[i + 1].receiver == parent
             && events[i + 2].receiver == root, "Incorrect propagation order");
-        check(events[i].current == events[i + 1].current && events[i].current == events[i + 2].current,
+        check(events[i].data->current == events[i + 1].data->current && events[i].data->current == events[i + 2].data->current,
             "Propagation changed event snapshot");
     }
-    check(events[0].previous->count == 0 && events[0].current->count == 1
-        && events[3].current->count == 2 && events[6].current->label == "updated",
+    check(events[0].data->previous->count == 0 && events[0].data->current->count == 1
+        && events[3].data->current->count == 2 && events[6].data->current->label == "updated",
         "Update snapshots incorrect");
     check(get<ObservableState>(child)->count == 2 && get<ObservableState>(child)->label == "updated",
         "Partial updates lost unchanged fields");
     get<ObservableState>(child)->label = "later";
-    check(events[6].current->label == "updated", "Event snapshot changed after direct assignment");
+    check(events[6].data->current->label == "updated", "Event snapshot changed after direct assignment");
 
     events.clear();
     set_parent(parent, root, false);
-    emit<ObservableState>(child, {3, "stopped"});
+    emit_state<ObservableState>(child, {3, "stopped"});
     check(events.size() == 2 && events.back().receiver == parent, "Propagation ignored parent flag");
     set_parent(child, parent, false);
     events.clear();
-    emit<ObservableState>(child, {4, "local"});
+    emit_state<ObservableState>(child, {4, "local"});
     check(events.size() == 1 && events[0].receiver == child, "Propagation ignored child flag");
     check(unobserve(child, local) && !unobserve(child, local), "Observer removal failed");
     events.clear();
-    emit<ObservableState>(child, {5, "removed"});
+    emit_state<ObservableState>(child, {5, "removed"});
     check(events.empty(), "Removed observer received another event");
 
     set_parent(child, root);
@@ -366,7 +468,7 @@ void observable_hierarchy() {
 
 void observable_failures() {
     Entity entity = create_entity();
-    expect_throw<std::invalid_argument>([&] { emit<ObservableState>(entity, {}); });
+    expect_throw<std::invalid_argument>([&] { emit_state<ObservableState>(entity, {}); });
     create_payload<ObservableState>(entity);
 
     expect_throw<std::runtime_error>([&] {
@@ -377,21 +479,21 @@ void observable_failures() {
     });
     check(get<ObservableState>(entity)->count == 0, "Failed edit changed the payload");
 
-    auto observer = observe<ObservableState>(entity, [&](const Event<ObservableState>&) {
+    auto observer = observe<ObservableState>(entity, [&](const StateEvent<ObservableState>&) {
         update<ObservableState>(entity, [](auto& next) { ++next.count; });
         throw std::runtime_error("observer failed");
     });
-    expect_throw<std::runtime_error>([&] { emit<ObservableState>(entity, {1, "committed"}); });
+    expect_throw<std::runtime_error>([&] { emit_state<ObservableState>(entity, {1, "committed"}); });
     check(get<ObservableState>(entity)->count == 1, "Observer failure undid commit or ran queued edit");
     unobserve(entity, observer);
 
     int calls = 0;
-    observe<ObservableState>(entity, [&](const Event<ObservableState>&) { ++calls; });
-    emit<ObservableState>(entity, {1, "committed"});
+    observe<ObservableState>(entity, [&](const StateEvent<ObservableState>&) { ++calls; });
+    emit_state<ObservableState>(entity, {1, "committed"});
     check(calls == 1 && get<ObservableState>(entity)->count == 1,
         "Explicit equal emission failed or delivery did not recover");
     destroy_entity(entity);
-    expect_throw<std::invalid_argument>([&] { emit<ObservableState>(entity, {}); });
+    expect_throw<std::invalid_argument>([&] { emit_state<ObservableState>(entity, {}); });
 }
 
 void change_aware_updates() {
@@ -409,12 +511,12 @@ void change_aware_updates() {
 
     set_parent(child, parent);
     int calls = 0;
-    auto observer = observe<ObservableState>(parent, [&](const Event<ObservableState>& event) {
+    auto observer = observe<ObservableState>(parent, [&](const StateEvent<ObservableState>& event) {
         ++calls;
         check(event.emitter == child && event.receiver == parent, "Set did not propagate to parent");
         // A feedback write of the observed value must not emit again.
         check(calls < 3, "Equal feedback caused an emission loop");
-        set<ObservableState>(child, *event.current);
+        set<ObservableState>(child, *event.data->current);
     });
     auto* current = get<ObservableState>(child);
     set<ObservableState>(child, *current);
@@ -424,14 +526,14 @@ void change_aware_updates() {
     update<ObservableState>(child, [](auto& next) { ++next.count; });
     check(calls == 1 && get<ObservableState>(child)->count == 2
         && get<ObservableState>(child)->label == "silent", "Update did not emit a changed value");
-    emit<ObservableState>(child, {2, "silent"});
+    emit_state<ObservableState>(child, {2, "silent"});
     check(calls == 2, "Explicit equal emission was suppressed");
     unobserve(parent, observer);
 
     int identity_calls = 0;
-    observe<IdentityOnly>(parent, [&](const Event<IdentityOnly>& event) {
+    observe<IdentityOnly>(parent, [&](const StateEvent<IdentityOnly>& event) {
         ++identity_calls;
-        check(event.current->value == 1, "Incorrect non-comparable payload");
+        check(event.data->current->value == 1, "Incorrect non-comparable payload");
     });
     auto* existing = get<IdentityOnly>(child);
     set<IdentityOnly>(child, *existing);
@@ -486,6 +588,8 @@ int main() {
         payload_requirements();
         component_initializers();
         observable_hierarchy();
+        observable_component();
+        general_events();
         observable_failures();
         change_aware_updates();
         factories();

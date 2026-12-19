@@ -80,9 +80,9 @@ template <typename T>
 Subscription subscribe_entity(iroha::Entity entity, std::function<void(const StateUpdate<T>&)> handler) {
     auto lease = detail::own<Observation>(Observation{entity});
     lease->id = iroha::observe<T>(entity, [weak = std::weak_ptr<Observation>{lease},
-                                          handler = std::move(handler)](const iroha::Event<T>& event) {
+                                          handler = std::move(handler)](const iroha::StateEvent<T>& event) {
         if (!weak.expired() && event.emitter == event.receiver) {
-            handler({event.previous, event.current});
+            handler({event.data->previous, event.data->current});
         }
     });
     return Subscription{std::move(lease)};
@@ -1014,7 +1014,6 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
                     if constexpr (std::default_initializable<T>) return std::make_unique<T>();
                     throw std::logic_error("Clockwork widget requires a recipe");
                 }),
-                iroha::require_payload<WidgetChanged>(),
                 iroha::require_payload<WidgetRuntime>()
             }
         });

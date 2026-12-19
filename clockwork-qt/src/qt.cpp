@@ -492,7 +492,7 @@ void Host::set_root(const ui::Component& component) {
 void Host::set_root(iroha::Entity entity) {
     if (entity == root_) return;
     auto root = render(ui::Node::from_entity(entity));
-    auto observer = iroha::observe<WidgetChanged>(entity, [this, lifetime = std::weak_ptr<void>{lifetime_},
+    auto observer = iroha::listen<WidgetChanged>(entity, [this, lifetime = std::weak_ptr<void>{lifetime_},
                                                           entity](const iroha::Event<WidgetChanged>&) {
         if (!lifetime.expired() && root_ == entity && refresh_) refresh_();
     });
