@@ -77,15 +77,23 @@ struct Observation {
 };
 
 template <typename T>
-Subscription subscribe_entity(iroha::Entity entity, std::function<void(const StateUpdate<T>&)> handler) {
+Subscription listen_entity(iroha::Entity entity, std::function<void(const iroha::Event<T>&)> handler) {
     auto lease = detail::own<Observation>(Observation{entity});
-    lease->id = iroha::observe<T>(entity, [weak = std::weak_ptr<Observation>{lease},
-                                          handler = std::move(handler)](const iroha::StateEvent<T>& event) {
+    lease->id = iroha::listen<T>(entity, [weak = std::weak_ptr<Observation>{lease},
+                                        handler = std::move(handler)](const iroha::Event<T>& event) {
         if (!weak.expired() && event.emitter == event.receiver) {
-            handler({event.data->previous, event.data->current});
+            handler(event);
         }
     });
     return Subscription{std::move(lease)};
+}
+
+template <typename T>
+Subscription subscribe_entity(iroha::Entity entity, std::function<void(const StateUpdate<T>&)> handler) {
+    return listen_entity<iroha::PayloadChanged<T>>(entity,
+        [handler = std::move(handler)](const iroha::StateEvent<T>& event) {
+            handler({event.data->previous, event.data->current});
+        });
 }
 
 }
@@ -280,6 +288,13 @@ using Component = Node;
 struct CompositeMount;
 
 struct WidgetChanged {};
+
+struct Clicked {};
+
+template <typename T>
+struct InputChanged {
+    T value;
+};
 
 }
 
@@ -538,9 +553,12 @@ struct Button : detail::RequiredComponent {
     std::function<void()> on_click;
     bool enabled = true;
     ComponentSubscriptions<Button> subscriptions;
+    iroha::Entity entity = 0;
 
     void activate() const {
-        if (enabled) {
+        if (entity) {
+            activate_widget<Button>(entity);
+        } else if (enabled) {
             if (auto click = on_click) click();
         }
     }
@@ -554,9 +572,12 @@ struct IconButton : detail::RequiredComponent {
     std::function<void()> on_click;
     bool enabled = true;
     ComponentSubscriptions<IconButton> subscriptions;
+    iroha::Entity entity = 0;
 
     void activate() const {
-        if (enabled) {
+        if (entity) {
+            activate_widget<IconButton>(entity);
+        } else if (enabled) {
             if (auto click = on_click) click();
         }
     }
@@ -992,9 +1013,17 @@ inline iroha::Factory<> Node::factory(iroha::Entity parent, const std::any& sour
 
 template <typename T>
 void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any& source) {
+    constexpr bool clickable = std::same_as<T, Button> || std::same_as<T, IconButton>;
     if (!iroha::find_component_definition<Widget<T>>()) {
         Widget<T> behaviors;
-        if constexpr (requires(const T& widget) { widget.activate(); }) {
+        if constexpr (clickable) {
+            behaviors.activate = [](const iroha::Component& self) {
+                auto* runtime = self.shared<WidgetRuntime>();
+                if (runtime && !runtime->presenting && self.shared<T>()->enabled) {
+                    iroha::emit<Clicked>(self.entity(), {});
+                }
+            };
+        } else if constexpr (requires(const T& widget) { widget.activate(); }) {
             behaviors.activate = [](const iroha::Component& self) {
                 self.shared<T>()->activate();
             };
@@ -1003,7 +1032,7 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             behaviors.change = [](const iroha::Component& self, typename Widget<T>::Value value) {
                 auto* runtime = self.shared<WidgetRuntime>();
                 if (runtime && !runtime->presenting) {
-                    if (auto change = self.shared<T>()->on_change) change(std::move(value));
+                    iroha::emit<InputChanged<typename Widget<T>::Value>>(self.entity(), {std::move(value)});
                 }
             };
         }
@@ -1022,7 +1051,27 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
     runtime.source = source;
     auto& widget = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
     iroha::create_component<Widget<T>>(entity);
+    if constexpr (clickable) {
+        widget.entity = entity;
+        runtime.subscriptions.push_back(detail::listen_entity<Clicked>(entity, [entity](const iroha::Event<Clicked>&) {
+            if (auto* component = iroha::find_component<Widget<T>>(entity)) {
+                if (auto click = component->template shared<T>()->on_click) click();
+            }
+        }));
+    }
+    if constexpr (requires { typename Widget<T>::Value; }) {
+        using Value = typename Widget<T>::Value;
+        runtime.subscriptions.push_back(detail::listen_entity<InputChanged<Value>>(entity,
+            [entity](const iroha::Event<InputChanged<Value>>& event) {
+                if (auto* component = iroha::find_component<Widget<T>>(entity)) {
+                    if (auto change = component->template shared<T>()->on_change) change(event.data->value);
+                }
+            }));
+    }
     runtime.subscriptions.push_back(detail::subscribe_entity<T>(entity, [entity](const StateUpdate<T>&) {
+        if constexpr (clickable) {
+            if (auto* current = iroha::get<T>(entity)) current->entity = entity;
+        }
         detail::widget_changed(entity);
     }));
     if constexpr (requires(T& target) { target.build_into(entity); }) {

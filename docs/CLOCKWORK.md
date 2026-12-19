@@ -46,3 +46,18 @@ Input<int>{}.bind_two_way(game, Score{});
 Calling a Composite with no arguments gives it fresh state on each construction. `Child.with(entity)` uses the specified Entity's Payload. `Child(context)` and `Child.with(context.state())` use the context's source; `Child(context, Member{})` and `Child.with(context.project(Member{}))` select a writable member view.
 
 The `StateSource<T>` adapter routes reads, observers and edits to the actual state Entity, including projected edits that preserve sibling fields. `State<T>` remains a compatibility owner for applications that need a standalone Entity and snapshot history. `State::sub()` exposes a read-only projected view.
+
+## Interaction events
+
+Semantic activation of an enabled `Button` or `IconButton` emits a `Clicked` event on its Entity. Input controls and radio groups emit `InputChanged<T>`, whose data contains the proposed input value. The events follow Iroha's normal parent propagation, so a UI root can listen for interactions and trigger actions on other Entities.
+
+```cpp
+iroha::listen<Clicked>(ui_root, [game](const iroha::Event<Clicked>& event) {
+    // Use event.emitter to identify the clicked button.
+    iroha::update<GameState>(game, [](GameState& state) {
+        ++state.score;
+    });
+});
+```
+
+`on_click` and `on_change` remain DSL sugar for local event listeners. They react only to their own widget's events. Interaction Behaviors emit events even without such callbacks; a listener decides whether to commit a proposed input value. Programmatic presentation refreshes suppress interaction emission to prevent feedback.

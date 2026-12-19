@@ -231,9 +231,9 @@ Rendered render_slider(iroha::Entity entity) {
                      [refresh, entity](int position) {
         auto* slider = iroha::get<Slider>(entity);
         if (!slider) return;
-        if (slider->on_change) {
-            change_widget<Slider>(entity, static_cast<float>(position) / unit_steps);
-        } else {
+        const bool controlled = static_cast<bool>(slider->on_change);
+        change_widget<Slider>(entity, static_cast<float>(position) / unit_steps);
+        if (!controlled && iroha::is_alive(entity)) {
             refresh();
         }
     });

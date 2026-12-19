@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 import clockwork.ui;
@@ -253,6 +254,78 @@ void verify_slot_unmount_during_delivery() {
     iroha::update<TestState>(mount->entity, [](auto& value) { value.unrelated = 2; });
 }
 
+void verify_interaction_events() {
+    const auto game = iroha::create_entity();
+    iroha::create_payload<GameState>(game);
+    int local_clicks = 0;
+    int local_input = 0;
+    const auto root = Node{Row{.children = {
+        Button{.on_click = [&] { ++local_clicks; }},
+        Button{.enabled = false},
+        IconButton{.icon = Icons::back},
+        Input<int>{.value = 3, .on_change = [&](int value) { local_input = value; }},
+        Slider{},
+        RadioGroup<int>{.value = 1, .on_change = [](int) {}}
+    }}}.create();
+    auto children = iroha::get<iroha::Children>(root)->entities;
+    auto button = children[0], disabled = children[1], icon = children[2];
+    auto input = children[3], slider = children[4], radio = children[5];
+
+    std::vector<iroha::Entity> clicks;
+    iroha::listen<Clicked>(root, [&](const iroha::Event<Clicked>& event) {
+        check(event.receiver == root, "Click did not bubble to root");
+        clicks.push_back(event.emitter);
+        iroha::update<GameState>(game, [](auto& state) { ++state.score; });
+    });
+
+    // The legacy widget method and the Component Behavior use the same event path.
+    iroha::get<Button>(button)->activate();
+    check(local_clicks == 1 && clicks == std::vector{button} && iroha::get<GameState>(game)->score == 11,
+          "Click did not invoke both DSL sugar and external game action");
+    activate_widget<Button>(disabled);
+    present_widget(button, [&] { activate_widget<Button>(button); });
+    check(clicks.size() == 1 && local_clicks == 1, "Disabled or presenting button emitted a click");
+
+    activate_widget<IconButton>(icon);
+    check(clicks == std::vector{button, icon} && iroha::get<GameState>(game)->score == 12,
+          "Button without DSL callback did not emit");
+    iroha::set_parent(icon, button);
+    activate_widget<IconButton>(icon);
+    check(clicks.back() == icon && clicks.size() == 3 && local_clicks == 1,
+          "Bubbled child click incorrectly invoked ancestor DSL callback");
+
+    iroha::get<Button>(button)->on_click = [&] { local_clicks += 2; };
+    activate_widget<Button>(button);
+    check(local_clicks == 3 && clicks.size() == 4, "Click listener used an outdated DSL callback");
+    iroha::set<Button>(button, Button{.on_click = [&] { local_clicks += 4; }});
+    iroha::get<Button>(button)->activate();
+    check(local_clicks == 7 && clicks.size() == 5, "Replacing a widget payload lost its interaction route");
+
+    std::vector<std::pair<iroha::Entity, int>> integer_changes;
+    iroha::listen<InputChanged<int>>(root, [&](const iroha::Event<InputChanged<int>>& event) {
+        integer_changes.emplace_back(event.emitter, event.data->value);
+    });
+    int slider_changes = 0;
+    iroha::listen<InputChanged<float>>(root, [&](const iroha::Event<InputChanged<float>>& event) {
+        check(event.emitter == slider && event.data->value == 0.5f, "Incorrect slider event");
+        ++slider_changes;
+    });
+    change_widget<Input<int>>(input, 7);
+    check(local_input == 7 && integer_changes == std::vector{std::pair{input, 7}}
+        && iroha::get<Input<int>>(input)->value == 3, "Input event did not preserve controlled state");
+    present_widget(input, [&] { change_widget<Input<int>>(input, 9); });
+    check(local_input == 7 && integer_changes.size() == 1, "Presentation emitted an input change");
+    change_widget<Slider>(slider, 0.5f);
+    check(slider_changes == 1, "Slider without a callback did not emit an event");
+    change_widget<RadioGroup<int>>(radio, -1);
+    check(integer_changes.back() == std::pair{radio, -1} && iroha::get<RadioGroup<int>>(radio)->value == 1,
+          "Radio input event incorrectly committed an unaccepted value");
+
+    iroha::destroy_tree(root);
+    check(iroha::is_alive(game), "Unmount destroyed unrelated game state");
+    iroha::destroy_entity(game);
+}
+
 }
 
 int main() {
@@ -262,6 +335,7 @@ int main() {
         verify_initial_slot_child();
         verify_entity_nodes();
         verify_slot_unmount_during_delivery();
+        verify_interaction_events();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
