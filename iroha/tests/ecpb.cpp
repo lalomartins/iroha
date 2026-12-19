@@ -60,8 +60,8 @@ struct Throws {
 void component_lifetimes() {
     define(ComponentDefinition<First>{
         .behaviors = {[](const Component& component) {
-            ++get<Owned>(component.entity(), component.id())->value;
-            get<Shared>(component.entity())->text += "!";
+            ++component.get<Owned>()->value;
+            component.shared<Shared>()->text += "!";
         }},
         .shared = {require_payload<Shared>()},
         .owned = {
@@ -96,6 +96,9 @@ void component_lifetimes() {
     check(!only.id(), "Shared-only component must have no ID");
     auto* auto_shared = get<Shared>(other);
     check(auto_shared && auto_shared->text.empty(), "Shared payload not created");
+    check(only.shared<Shared>() == auto_shared && !only.get<Shared>(),
+        "Shared-only component returned an owned payload");
+    check(!only.shared<Owned>(), "Absent shared payload was found");
     destroy_component<SharedOnly>(other);
     check(get<Shared>(other) == auto_shared, "Shared-only payload was destroyed");
 
@@ -109,6 +112,7 @@ void component_lifetimes() {
     check(!empty.id(), "Payload-free instance must have no ID");
     check(find_component<First>(entity) == &first, "First component lookup failed");
     check(get<Shared>(entity) == &shared, "Shared payload was replaced");
+    check(!first.get<Shared>() && !first.shared<Owned>(), "Component lookup crossed payload ownership");
     check(Owned::live == 2, "Owned payload lifetime count");
     check(!get<Owned>(entity), "Owned payload has shared key");
     expect_throw<std::logic_error>([&] { create_component<First>(entity); });
@@ -185,6 +189,8 @@ void payload_requirements() {
     auto* shared = get<Shared>(entity);
     auto* owned = get<Shared>(entity, id);
     check(id && shared && owned && shared != owned, "Shared and owned payloads of same type were mixed");
+    check(component.shared<Shared>() == shared && component.get<Shared>() == owned,
+        "Component lookup mixed shared and owned payloads of the same type");
     check(shared->text.empty() && owned->text == "owned", "Wrong payload constructed");
     destroy_component<Both>(entity);
     check(get<Shared>(entity) == shared && !get<Shared>(entity, id),

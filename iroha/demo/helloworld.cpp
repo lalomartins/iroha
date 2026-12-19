@@ -25,8 +25,8 @@ int main() {
     define(ComponentDefinition<Greeter>{
         .behaviors = {
             .greet = [](const Component& self) {
-                auto& name = *get<Name>(self.entity());
-                auto& count = *get<GreetingCount>(self.entity(), self.id());
+                auto& name = *self.shared<Name>();
+                auto& count = *self.get<GreetingCount>();
 
                 std::cout << "Hello, " << name.value << "! (greeting "
                           << ++count.value << ")\n";
@@ -39,7 +39,7 @@ int main() {
     define(ComponentDefinition<Renamer>{
         .behaviors = {
             .rename = [](const Component& self, const std::string& name) {
-                get<Name>(self.entity())->value = name;
+                self.shared<Name>()->value = name;
             }
         },
         .shared = {require_payload<Name>()}

@@ -63,8 +63,8 @@ The component definition supplies implementations of the behaviors in its contra
 define(ComponentDefinition<Greeter>{
     .behaviors = {
         .greet = [](const Component& self) {
-            auto& name = *get<Name>(self.entity());
-            auto& count = *get<GreetingCount>(self.entity(), self.id());
+            auto& name = *self.shared<Name>();
+            auto& count = *self.get<GreetingCount>();
 
             std::cout << "Hello, " << name.value << "! (greeting "
                       << ++count.value << ")\n";
@@ -92,7 +92,7 @@ The second component can mutate the same `Name` payload.
 define(ComponentDefinition<Renamer>{
     .behaviors = {
         .rename = [](const Component& self, const std::string& name) {
-            get<Name>(self.entity())->value = name;
+            self.shared<Name>()->value = name;
         }
     },
     .shared = {require_payload<Name>()}
@@ -129,7 +129,9 @@ greetings.greet(greeter);
 
 `component_behaviors<Greeter>()` retrieves the registered `Greeter` contract containing its callable implementations. We invoke the `greet` behavior with the instance as an argument.
 
-Inside the behavior, `get<Name>(self.entity())` looks up the shared name. Adding `self.id()` in the lookup of `GreetingCount` selects the payload owned by the greeting component. Both lookups return pointers that can be dereferenced when the required payloads exist.
+Inside the behavior, `self.shared<Name>()` looks up the entity's shared name, and `self.get<GreetingCount>()` selects the payload owned by the greeting component. Both methods return pointers that can be dereferenced when the required payloads exist, or `nullptr` when absent. A component without an ID has no owned payloads, so its `get<T>()` always returns `nullptr`.
+
+Outside a behavior, use the free function `get<T>(entity)` to look up shared payloads or pass a component ID as the second argument to look up owned payloads.
 
 The first two lines of output are
 
@@ -199,6 +201,8 @@ Use `settings` in either a component definition's `shared` or `owned` vector, de
 | `is_payload_registered<T>()` | Check a type's registration |
 | `create_payload<T>(entity, args...)` | Create a standalone shared payload and return a reference |
 | `get<T>(entity, id)` | Look up a payload, returning a pointer or `nullptr`; omit the ID for shared data |
+| `component.get<T>()` | Look up a payload owned by that component |
+| `component.shared<T>()` | Look up a shared payload on the component's entity |
 | `require_payload<T>(factory)` | Declare a payload requirement, with an optional construction factory |
 | `define(definition)` | Register a component type and its required payload types |
 | `find_component_definition<C>()` | Retrieve a registered definition, returning a pointer or `nullptr` |

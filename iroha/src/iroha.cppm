@@ -56,6 +56,12 @@ public:
     std::type_index type() const { return type_; }
     std::optional<ComponentId> id() const { return id_; }
 
+    template <typename T>
+    T* get() const;
+
+    template <typename T>
+    T* shared() const;
+
 private:
     Entity entity_;
     std::type_index type_;
@@ -372,6 +378,16 @@ bool is_payload_registered() {
 template <typename T>
 T* get(Entity entity, std::optional<ComponentId> id = std::nullopt) {
     return static_cast<T*>(detail::get_payload(entity, typeid(T), id));
+}
+
+template <typename T>
+T* Component::get() const {
+    return id_ ? iroha::get<T>(entity_, id_) : nullptr;
+}
+
+template <typename T>
+T* Component::shared() const {
+    return iroha::get<T>(entity_);
 }
 
 template <typename Contract>
