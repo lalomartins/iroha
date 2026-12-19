@@ -21,8 +21,28 @@ Do not assume the interface root is an OS window, a screen or even a plane. A 2D
 
 Separate raw physical events from semantic interaction. Mouse click, touch, keyboard, gamepad and XR activation may ultimately target the same operation. Retain access to lower-level events where meaningful. Test and agent access should use the semantic model rather than rely exclusively on simulated input.
 
-## Composite state
+## Entities and construction
 
-Calling a composite with no arguments creates fresh state on each mount. `Child(context)` and `Child.with(context.state())` mount a child against the parent's state source. `Child(context, Member{})` and `Child.with(context.project(Member{}))` mount a child against a writable projection, where `Member` is a `StateMember` alias for the selected field.
+Every live Clockwork node, including a Composite, has its own Iroha Entity. The Composite's visual root is a child Entity, and layouts and Slots use the core Parent/Children hierarchy. Widget types such as `Text` and `Button` are shared Payloads on live nodes. Their `Widget<T>` Component definitions supply applicable semantic Behaviors, such as activation or input changes.
 
-A projected child's `update()` edits that field in the latest parent state when the edit is processed. Its `emit()` replaces the field. Both go through the parent commit queue and preserve sibling fields. Projected children receive updates when their field changes. `State::sub()` continues to expose a read-only projection.
+`Node` is the type-erased DSL recipe and live entity handle; the original `Component` name remains as an alias for existing recipes. A recipe's `factory()` returns an Iroha Factory. Calling it produces a fresh entity tree. A live node is retrieved using `Node::from_entity(entity)`. Destroy an owned tree with `iroha::destroy_tree(entity)`.
+
+`Composite<T>` retains its declarative `build(context)` DSL. Its Factory creates the Composite Entity, gives it a fresh shared state Payload by default, and realizes the returned recipe as a child. The Qt Host can own a tree constructed from a recipe or present an existing Entity owned by the application.
+
+## Observable state and bindings
+
+The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:
+
+```cpp
+Text{}.watch(game, Score{}, [](Text& text, int score) {
+    text.set_text(std::to_string(score));
+});
+
+Input<int>{}.bind_two_way(game, Score{});
+```
+
+`Score` is a typed `StateMember` selector. When the source is omitted, the binding uses the current Composite context. Watchers subscribe directly to Iroha and release their observation when their node is destroyed. Typed widget data remains accessible through the Entity, and widget updates invalidate the presentation via propagating `WidgetChanged` events. Presentation dispatch uses a scoped guard to prevent synchronous input feedback.
+
+Calling a Composite with no arguments gives it fresh state on each construction. `Child.with(entity)` uses the specified Entity's Payload. `Child(context)` and `Child.with(context.state())` use the context's source; `Child(context, Member{})` and `Child.with(context.project(Member{}))` select a writable member view.
+
+The `StateSource<T>` adapter routes reads, observers and edits to the actual state Entity, including projected edits that preserve sibling fields. `State<T>` remains a compatibility owner for applications that need a standalone Entity and snapshot history. `State::sub()` exposes a read-only projected view.

@@ -1,4 +1,17 @@
+package("iroha")
+    on_load(function (package)
+        package:set("installdir", path.join(os.scriptdir(), package:plat(), package:arch(), package:mode(), "iroha"))
+    end)
+    on_fetch(function (package)
+        local libdir = package:installdir("lib")
+        if os.isdir(package:installdir("modules")) then
+            return {links = "iroha", linkdirs = libdir}
+        end
+    end)
+package_end()
+
 package("clockwork")
+    add_deps("iroha")
     on_load(function (package)
         package:set("installdir", path.join(os.scriptdir(), package:plat(), package:arch(), package:mode(), "clockwork"))
     end)

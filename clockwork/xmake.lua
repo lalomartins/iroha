@@ -1,6 +1,7 @@
 target("clockwork")
     set_kind("static")
     add_files("src/*.cppm", {public = true})
+    add_deps("iroha")
 
 if not has_config("clockwork-sdk") then
     target("clockwork-gallery")

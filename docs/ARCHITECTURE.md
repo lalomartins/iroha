@@ -33,6 +33,8 @@ Only handle and component ID allocation are synchronized in this first slice. Co
 
 Built-in hierarchy components maintain parent and children payloads. The observable system commits complete shared-payload replacements and delivers immutable event snapshots to local observers, then to ancestors along propagating parent links. Change-aware `set` and copy-and-edit `update` suppress identity and equality no-ops, while explicit `emit` always delivers an event. Nested operations are processed in order. Component definitions can additionally provide an initializer that runs after their required payloads are created.
 
+A typed Factory runs a construction Behavior against either a newly allocated Entity or an existing Entity. Clockwork uses Factories to realize its UI recipes into entities, giving every widget and composite a live identity while allowing state and observation to cross UI hierarchy boundaries.
+
 ## Future Iroha runtime
 
 Iroha is a living environment, not just a launcher or an application framework. A world persists across sessions. Objects have stable identities, persistent references, structure and behavior. Classes, traits, services (including singletons) and their behavior associations are declared separately from executable behavior.

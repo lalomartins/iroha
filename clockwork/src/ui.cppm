@@ -14,6 +14,8 @@ module;
 
 export module clockwork.ui;
 
+export import iroha;
+
 export namespace clockwork::ui {
 
 template <typename T>
@@ -62,288 +64,222 @@ struct MemberValue;
 template <typename T, typename M>
 struct MemberValue<M T::*> {
     using type = std::remove_cv_t<M>;
+    using owner_type = T;
 };
 
-template <typename Payload>
-class Signal {
-public:
-    Subscription add(std::function<void(const Payload&)> handler) {
-        auto entry = detail::own<Handler>(std::move(handler));
-        handlers_.push_back(entry);
-        return Subscription{std::move(entry)};
+// Observers are removed when their Clockwork owner goes away, even during delivery.
+struct Observation {
+    iroha::Entity source;
+    iroha::ObserverId id = 0;
+    ~Observation() {
+        if (id) iroha::unobserve(source, id);
     }
+};
 
-    [[nodiscard]] bool empty() {
-        std::erase_if(handlers_, [](const auto& handler) { return handler.expired(); });
-        return handlers_.empty();
-    }
-
-    void deliver(const Payload& payload) {
-        std::erase_if(handlers_, [](const auto& handler) { return handler.expired(); });
-        const auto listeners = handlers_;
-        for (const auto& listener : listeners) {
-            if (auto handler = listener.lock()) {
-                (*handler)(payload);
-            }
+template <typename T>
+Subscription subscribe_entity(iroha::Entity entity, std::function<void(const StateUpdate<T>&)> handler) {
+    auto lease = detail::own<Observation>(Observation{entity});
+    lease->id = iroha::observe<T>(entity, [weak = std::weak_ptr<Observation>{lease},
+                                          handler = std::move(handler)](const iroha::Event<T>& event) {
+        if (!weak.expired() && event.emitter == event.receiver) {
+            handler({event.previous, event.current});
         }
-    }
-
-private:
-    using Handler = std::function<void(const Payload&)>;
-    std::vector<std::weak_ptr<Handler>> handlers_;
-};
+    });
+    return Subscription{std::move(lease)};
+}
 
 }
 
 export namespace clockwork::ui {
 
-// State and its subscribers run on the owning thread.
 template <typename T>
-class State {
+class State;
+
+template <typename T>
+class StateSource {
+    using Handler = std::function<void(const StateUpdate<T>&)>;
+    using Edit = std::move_only_function<void(T&)>;
+
 public:
-    explicit State(T initial)
-        : State(detail::own<const T>(std::move(initial))) {}
-
-    State(const State&) = delete;
-    State& operator=(const State&) = delete;
-
-    [[nodiscard]] std::shared_ptr<const T> snapshot() const { return history_.back(); }
-    [[nodiscard]] const auto& history() const { return history_; }
-
-    [[nodiscard]] Subscription subscribe(WholeState<T>,
-                                         std::function<void(const StateUpdate<T>&)> handler) {
-        return whole_.add(std::move(handler));
+    StateSource() = default;
+    explicit StateSource(iroha::Entity entity) {
+        read_ = [entity] {
+            auto* value = iroha::get<T>(entity);
+            if (!value) throw std::logic_error("Clockwork state source is no longer available");
+            return detail::own<const T>(*value);
+        };
+        subscribe_ = [entity](Handler handler) {
+            return detail::subscribe_entity<T>(entity, std::move(handler));
+        };
+        write_ = [entity](Edit edit) {
+            if (iroha::is_alive(entity)) iroha::update<T>(entity, std::move(edit));
+        };
+        replace_ = [entity](T next) {
+            if (iroha::is_alive(entity)) iroha::set<T>(entity, next);
+        };
     }
 
-    template <auto Member, typename Handler>
-    [[nodiscard]] Subscription subscribe(StateMember<Member>, Handler handler) {
-        return member_channel(Member).signal.add(std::move(handler));
+    explicit StateSource(std::shared_ptr<State<T>> state) {
+        if (state) {
+            *this = StateSource(state->entity());
+            lifetime_ = std::move(state);
+        }
     }
 
-    void emit(T next) {
-        enqueue([value = std::move(next)](const T&) mutable { return std::move(value); });
+    explicit operator bool() const { return static_cast<bool>(read_); }
+    [[nodiscard]] std::shared_ptr<const T> snapshot() const { return read_(); }
+    [[nodiscard]] Subscription subscribe(WholeState<T>, Handler handler) const {
+        return subscribe_(std::move(handler));
     }
+
+    void emit(T next) const { replace_(std::move(next)); }
 
     template <typename Update>
         requires std::same_as<std::invoke_result_t<Update&, T&>, void>
-    void update(Update update) {
-        // Apply queued edits to the latest committed snapshot.
-        enqueue([update = std::move(update)](const T& current) mutable {
-            auto next = current;
-            std::invoke(update, next);
-            return next;
-        });
+    void update(Update update) const {
+        write_(std::move(update));
     }
 
     template <typename Pointer>
-    [[nodiscard]] auto sub(Pointer member);
+    [[nodiscard]] auto project(Pointer member) const {
+        using Value = typename detail::MemberValue<Pointer>::type;
+        if (!member) throw std::invalid_argument("Clockwork state member selector is null");
+        StateSource<Value> child;
+        child.read_ = [parent = *this, member] {
+            auto snapshot = parent.snapshot();
+            return std::shared_ptr<const Value>{snapshot, &((*snapshot).*member)};
+        };
+        child.subscribe_ = [parent = *this, member](typename StateSource<Value>::Handler handler) {
+            return parent.subscribe(WholeState<T>{}, [member, handler = std::move(handler)](const StateUpdate<T>& event) {
+                const auto& previous = (*event.previous).*member;
+                const auto& current = (*event.current).*member;
+                if constexpr (requires { previous == current; }) {
+                    if (previous == current) return;
+                }
+                handler({std::shared_ptr<const Value>{event.previous, &previous},
+                         std::shared_ptr<const Value>{event.current, &current}});
+            });
+        };
+        child.write_ = [parent = *this, member](typename StateSource<Value>::Edit edit) {
+            parent.update([member, edit = std::move(edit)](T& current) mutable { edit(current.*member); });
+        };
+        child.replace_ = [child_write = child.write_](Value value) {
+            child_write([value = std::move(value)](Value& current) mutable { current = std::move(value); });
+        };
+        return child;
+    }
 
     template <auto Member>
-    [[nodiscard]] auto sub() { return sub(Member); }
+    [[nodiscard]] auto project(StateMember<Member>) const { return project(Member); }
 
 private:
     template <typename>
-    friend class State;
-
-    template <typename>
-    friend class StateProjection;
-
-    using Edit = std::move_only_function<T(const T&)>;
-
-    void enqueue(Edit next) {
-        pending_.push_back(std::move(next));
-        if (delivering_) {
-            return;
-        }
-
-        delivering_ = true;
-        try {
-            while (!pending_.empty()) {
-                auto edit = std::move(pending_.front());
-                pending_.pop_front();
-                auto previous = snapshot();
-                auto value = edit(*previous);
-                if (*previous == value) {
-                    continue;
-                }
-                auto current = detail::own<const T>(std::move(value));
-                publish({std::move(previous), std::move(current)});
-            }
-        } catch (...) {
-            delivering_ = false;
-            pending_.clear();
-            throw;
-        }
-        delivering_ = false;
-    }
-
-    explicit State(std::shared_ptr<const T> initial) : history_{std::move(initial)} {}
-
-    void publish(const StateUpdate<T>& update) {
-        history_.push_back(update.current);
-        const auto member_count = members_.size();
-        whole_.deliver(update);
-        for (std::size_t i = 0; i < member_count; ++i) {
-            members_[i]->deliver(update);
-        }
-    }
-
-    struct Channel {
-        std::any selector;
-        virtual ~Channel() = default;
-        virtual void deliver(const StateUpdate<T>& update) = 0;
-    };
-
-    template <typename Pointer>
-    struct MemberChannel final : Channel {
-        using Value = typename detail::MemberValue<Pointer>::type;
-        explicit MemberChannel(Pointer member) : member(member) { this->selector = member; }
-
-        void deliver(const StateUpdate<T>& update) override {
-            auto child = projection.lock();
-            if (!child && signal.empty()) {
-                return;
-            }
-            const auto& current = (*update.current).*member;
-            if (((*update.previous).*member) == current) {
-                return;
-            }
-            if (child && child->snapshot().get() != &current) {
-                auto& projected = child->state_;
-                projected.publish({projected.snapshot(), std::shared_ptr<const Value>{update.current, &current}});
-            }
-            signal.deliver(current);
-        }
-
-        Pointer member;
-        detail::Signal<Value> signal;
-        std::weak_ptr<StateProjection<Value>> projection;
-    };
-
-    template <typename Pointer>
-    MemberChannel<Pointer>& member_channel(Pointer member) {
-        if (member == nullptr) {
-            throw std::invalid_argument("Clockwork state member selector is null");
-        }
-        for (auto& channel : members_) {
-            const auto* selector = std::any_cast<Pointer>(&channel->selector);
-            if (selector && *selector == member) {
-                return static_cast<MemberChannel<Pointer>&>(*channel);
-            }
-        }
-        auto channel = std::make_unique<MemberChannel<Pointer>>(member);
-        auto& result = *channel;
-        members_.push_back(std::move(channel));
-        return result;
-    }
-
-    std::vector<std::shared_ptr<const T>> history_;
-    std::deque<Edit> pending_;
-    detail::Signal<StateUpdate<T>> whole_;
-    std::vector<std::unique_ptr<Channel>> members_;
-    bool delivering_ = false;
+    friend class StateSource;
+    std::shared_ptr<void> lifetime_;
+    std::function<std::shared_ptr<const T>()> read_;
+    std::function<Subscription(Handler)> subscribe_;
+    std::function<void(Edit)> write_;
+    std::function<void(T)> replace_;
 };
 
 template <typename T>
 class StateProjection {
 public:
-    [[nodiscard]] auto snapshot() const { return state_.snapshot(); }
-    [[nodiscard]] const auto& history() const { return state_.history(); }
+    explicit StateProjection(StateSource<T> source) : source_(std::move(source)) {
+        history_.push_back(source_.snapshot());
+        subscription_ = source_.subscribe(WholeState<T>{}, [this](const StateUpdate<T>& event) {
+            history_.push_back(event.current);
+        });
+    }
+    [[nodiscard]] auto snapshot() const { return source_.snapshot(); }
+    [[nodiscard]] const auto& history() const { return history_; }
 
-    template <typename Selector, typename Handler>
-    [[nodiscard]] Subscription subscribe(Selector selector, Handler handler) const {
-        return state_.subscribe(selector, std::move(handler));
+    template <typename Handler>
+    [[nodiscard]] Subscription subscribe(WholeState<T> selector, Handler handler) const {
+        return source_.subscribe(selector, std::move(handler));
+    }
+
+    template <auto Member, typename Handler>
+    [[nodiscard]] Subscription subscribe(StateMember<Member> selector, Handler handler) const {
+        auto child = source_.project(selector);
+        using Value = typename detail::MemberValue<decltype(Member)>::type;
+        return child.subscribe(WholeState<Value>{}, [handler = std::move(handler)](const StateUpdate<Value>& event) {
+            handler(*event.current);
+        });
     }
 
 private:
-    template <typename>
-    friend class State;
-
-    template <typename>
-    friend class StateSource;
-
-    explicit StateProjection(std::shared_ptr<const T> initial) : state_(std::move(initial)) {}
-
-    mutable State<T> state_;
+    StateSource<T> source_;
+    std::vector<std::shared_ptr<const T>> history_;
+    Subscription subscription_;
 };
 
+// Compatibility owner for application code that wants a standalone state entity and history.
 template <typename T>
-template <typename Pointer>
-auto State<T>::sub(Pointer member) {
-    auto& channel = member_channel(member);
-    using Projection = StateProjection<typename detail::MemberValue<Pointer>::type>;
-    auto child = channel.projection.lock();
-    if (!child) {
-        using Value = typename detail::MemberValue<Pointer>::type;
-        auto current = snapshot();
-        child = std::shared_ptr<Projection>(
-            new Projection(std::shared_ptr<const Value>{current, &((*current).*member)}));
-        channel.projection = child;
-    }
-    return std::shared_ptr<const Projection>{std::move(child)};
-}
-
-// A mountable source reads snapshots and routes writes to the owning State.
-template <typename T>
-class StateSource {
+class State {
 public:
-    StateSource() = default;
-    explicit StateSource(std::shared_ptr<State<T>> state) : read_(std::move(state)) {}
-
-    explicit operator bool() const { return static_cast<bool>(read_); }
-
-    [[nodiscard]] auto snapshot() const { return read_->snapshot(); }
-
-    [[nodiscard]] Subscription subscribe(WholeState<T> selector,
-                                         std::function<void(const StateUpdate<T>&)> handler) const {
-        return read_->subscribe(selector, std::move(handler));
-    }
-
-    void emit(T next) const {
-        if (write_) {
-            if constexpr (std::is_move_assignable_v<T>) {
-                update([value = std::move(next)](T& current) mutable { current = std::move(value); });
-            } else {
-                throw std::logic_error("Clockwork projected values must be assignable");
-            }
-        } else {
-            read_->emit(std::move(next));
+    explicit State(T initial) : entity_(iroha::create_entity()) {
+        try {
+            iroha::create_payload<T>(entity_, std::move(initial));
+            history_.push_back(snapshot());
+            subscription_ = source().subscribe(WholeState<T>{}, [this](const StateUpdate<T>& event) {
+                history_.push_back(event.current);
+            });
+        } catch (...) {
+            iroha::destroy_entity(entity_);
+            throw;
         }
     }
+    ~State() {
+        subscription_ = {};
+        iroha::destroy_entity(entity_);
+    }
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
 
+    [[nodiscard]] iroha::Entity entity() const { return entity_; }
+    [[nodiscard]] StateSource<T> source() const { return StateSource<T>{entity_}; }
+    [[nodiscard]] std::shared_ptr<const T> snapshot() const { return source().snapshot(); }
+    [[nodiscard]] const auto& history() const { return history_; }
+
+    [[nodiscard]] Subscription subscribe(WholeState<T> selector, std::function<void(const StateUpdate<T>&)> handler) {
+        return source().subscribe(selector, std::move(handler));
+    }
+
+    template <auto Member, typename Handler>
+    [[nodiscard]] Subscription subscribe(StateMember<Member> selector, Handler handler) {
+        auto child = source().project(selector);
+        using Value = typename detail::MemberValue<decltype(Member)>::type;
+        return child.subscribe(WholeState<Value>{}, [handler = std::move(handler)](const StateUpdate<Value>& event) {
+            handler(*event.current);
+        });
+    }
+
+    void emit(T next) { iroha::set<T>(entity_, next); }
     template <typename Update>
-        requires std::same_as<std::invoke_result_t<Update&, T&>, void>
-    void update(Update update) const {
-        if (write_) {
-            write_(std::move(update));
-        } else {
-            read_->update(std::move(update));
-        }
+    void update(Update update) { iroha::update<T>(entity_, std::move(update)); }
+
+    template <typename Pointer>
+    [[nodiscard]] auto sub(Pointer member) {
+        using Value = typename detail::MemberValue<Pointer>::type;
+        return std::shared_ptr<const StateProjection<Value>>{
+            new StateProjection<Value>(source().project(member))};
     }
 
     template <auto Member>
-        requires requires(T& current) { current.*Member = std::move(current.*Member); }
-    [[nodiscard]] auto project(StateMember<Member>) const {
-        using Value = typename detail::MemberValue<decltype(Member)>::type;
-        auto projection = read_->template sub<Member>();
-        StateSource<Value> child{std::shared_ptr<State<Value>>{projection, &projection->state_}};
-        child.write_ = [parent = *this](typename StateSource<Value>::Edit edit) {
-            parent.update([edit = std::move(edit)](T& current) mutable { edit(current.*Member); });
-        };
-        return child;
-    }
+    [[nodiscard]] auto sub() { return sub(Member); }
 
 private:
-    template <typename>
-    friend class StateSource;
-
-    using Edit = std::move_only_function<void(T&)>;
-    std::shared_ptr<State<T>> read_;
-    std::function<void(Edit)> write_;
+    iroha::Entity entity_;
+    std::vector<std::shared_ptr<const T>> history_;
+    Subscription subscription_;
 };
 
-class Component;
+class Node;
+using Component = Node;
 struct CompositeMount;
+
+struct WidgetChanged {};
 
 }
 
@@ -359,6 +295,11 @@ struct RequiredComponent {
         target.subscriptions.add(selector, std::move(handler));
         return std::forward<Self>(target);
     }
+    template <typename Self, typename Selector, typename Handler>
+    decltype(auto) watch(this Self&& target, iroha::Entity source, Selector selector, Handler handler) {
+        target.subscriptions.add(source, selector, std::move(handler));
+        return std::forward<Self>(target);
+    }
     template <typename Self, auto Member, typename Value = typename MemberValue<decltype(Member)>::type>
         requires (requires(Self& target, const Value& value) {
             requires std::same_as<decltype(target.value), Value>;
@@ -369,6 +310,17 @@ struct RequiredComponent {
         })
     decltype(auto) bind(this Self&& target, StateMember<Member> selector) {
         return std::forward<Self>(target).watch(selector, [](auto& widget, const Value& value) {
+            if constexpr (requires { widget.set(value); }) {
+                widget.set(value);
+            } else {
+                widget.set_text(value);
+            }
+        });
+    }
+    template <typename Self, auto Member>
+    decltype(auto) bind(this Self&& target, iroha::Entity source, StateMember<Member> selector) {
+        using Value = typename MemberValue<decltype(Member)>::type;
+        return std::forward<Self>(target).watch(source, selector, [](auto& widget, const Value& value) {
             if constexpr (requires { widget.set(value); }) {
                 widget.set(value);
             } else {
@@ -390,6 +342,19 @@ struct RequiredComponent {
         };
         return std::forward<Self>(target).bind(selector);
     }
+    template <typename Self, auto Member>
+    decltype(auto) bind_two_way(this Self&& target, iroha::Entity source, StateMember<Member> selector) {
+        using StateType = typename MemberValue<decltype(Member)>::owner_type;
+        using Value = typename MemberValue<decltype(Member)>::type;
+        target.on_change = [source](Value value) {
+            if (iroha::is_alive(source)) {
+                iroha::update<StateType>(source, [value = std::move(value)](StateType& current) {
+                    current.*Member = value;
+                });
+            }
+        };
+        return std::forward<Self>(target).bind(source, selector);
+    }
 };
 
 template <typename T>
@@ -397,94 +362,146 @@ concept HasFallback = requires (const T& value) {
     { value.fallback() } -> std::same_as<Component>;
 };
 
-struct StateEvent {
-    std::any snapshots;
-    bool initial = false;
-};
-
 template <typename T>
 struct MountState {
     StateSource<T> state;
     std::shared_ptr<bool> presenting;
+    iroha::Entity entity;
 };
 
 }
 
 export namespace clockwork::ui {
 
+struct WidgetRuntime {
+    std::any source;
+    std::vector<Subscription> subscriptions;
+    bool presenting = false;
+};
+
+template <typename T, typename = void>
+struct Widget {
+    iroha::Behavior<void(const iroha::Component&)> activate;
+};
+
+template <typename T>
+struct Widget<T, std::void_t<decltype(std::declval<T&>().on_change), decltype(std::declval<T&>().value)>> {
+    using Value = std::remove_cvref_t<decltype(std::declval<T&>().value)>;
+    iroha::Behavior<void(const iroha::Component&)> activate;
+    iroha::Behavior<void(const iroha::Component&, Value)> change;
+};
+
+template <typename T>
+void activate_widget(iroha::Entity entity) {
+    if (auto* instance = iroha::find_component<Widget<T>>(entity)) {
+        const auto& activate = iroha::component_behaviors<Widget<T>>().activate;
+        if (activate) activate(*instance);
+    }
+}
+
+template <typename T, typename Value>
+void change_widget(iroha::Entity entity, Value&& value) {
+    if (auto* instance = iroha::find_component<Widget<T>>(entity)) {
+        iroha::component_behaviors<Widget<T>>().change(*instance, std::forward<Value>(value));
+    }
+}
+
+template <typename Present>
+void present_widget(iroha::Entity entity, Present&& present) {
+    auto* runtime = iroha::get<WidgetRuntime>(entity);
+    if (!runtime) return;
+    struct Restore {
+        iroha::Entity entity;
+        bool previous;
+        ~Restore() {
+            if (auto* current = iroha::get<WidgetRuntime>(entity)) current->presenting = previous;
+        }
+    };
+    const Restore restore{entity, std::exchange(runtime->presenting, true)};
+    std::invoke(std::forward<Present>(present));
+}
+
+namespace detail {
+
+inline void widget_changed(iroha::Entity entity) {
+    if (iroha::is_alive(entity)) {
+        iroha::emit<WidgetChanged>(entity, {});
+    }
+}
+
+template <typename T>
+StateSource<T> resolve_source(const std::any& default_source, iroha::Entity explicit_source) {
+    if (explicit_source) return StateSource<T>{explicit_source};
+    if (auto* source = std::any_cast<StateSource<T>>(&default_source)) return *source;
+    throw std::logic_error("Clockwork watch requires a matching state source");
+}
+
+}
+
 template <typename Target>
 class ComponentSubscriptions {
 public:
     template <typename T, typename Handler>
-    void add(WholeState<T>, Handler handler) {
-        whole_.emplace_back([handler = std::move(handler)](Target& target, const detail::StateEvent& event) mutable {
-            if (const auto* update = std::any_cast<StateUpdate<T>>(&event.snapshots)) {
-                if (event.initial) {
-                    handler(target, StateUpdate<T>{nullptr, update->current});
-                } else {
-                    handler(target, *update);
-                }
-            }
+    void add(WholeState<T> selector, Handler handler) {
+        add(iroha::Entity{}, selector, std::move(handler));
+    }
+
+    template <typename T, typename Handler>
+    void add(iroha::Entity source, WholeState<T>, Handler handler) {
+        install<T>(source, [handler = std::move(handler)](Target& target, const StateUpdate<T>& event) mutable {
+            handler(target, event);
+            return true;
         });
     }
 
     template <auto Member, typename Handler>
-    void add(StateMember<Member>, Handler handler) {
-        using Channel = MemberHandlers<Member>;
-        for (auto& entry : members_) {
-            if (auto* channel = std::any_cast<Channel>(&entry.handlers)) {
-                channel->add(std::move(handler));
-                return;
-            }
-        }
-        Channel channel;
-        channel.add(std::move(handler));
-        members_.push_back({std::move(channel), [](std::any& handlers, Target& target,
-                                                  const detail::StateEvent& event) {
-            std::any_cast<Channel&>(handlers).deliver(target, event);
-        }});
+    void add(StateMember<Member> selector, Handler handler) {
+        add(iroha::Entity{}, selector, std::move(handler));
     }
 
-    void notify(Target& target, const detail::StateEvent& event) {
-        for (auto& handler : whole_) {
-            handler(target, event);
-        }
-        for (auto& member : members_) {
-            member.deliver(member.handlers, target, event);
+    template <auto Member, typename Handler>
+    void add(iroha::Entity source, StateMember<Member>, Handler handler) {
+        using StateType = typename detail::MemberValue<decltype(Member)>::owner_type;
+        using Value = typename detail::MemberValue<decltype(Member)>::type;
+        install<StateType>(source, [handler = std::move(handler)](Target& target, const StateUpdate<StateType>& event) mutable {
+            const Value& current = (*event.current).*Member;
+            if constexpr (requires(const Value& previous) { previous == current; }) {
+                if (event.previous && (*event.previous).*Member == current) return false;
+            }
+            handler(target, current);
+            return true;
+        });
+    }
+
+    void connect(iroha::Entity entity, WidgetRuntime& runtime) const {
+        // Copy the install functions before invoking initial deliveries; a Slot may
+        // construct children during an initial delivery.
+        auto installers = installers_;
+        for (const auto& installer : installers) {
+            if (!iroha::is_alive(entity)) return;
+            installer(entity, runtime);
         }
     }
 
 private:
-    template <auto Member>
-    struct MemberHandlers {
-        template <typename T, typename M>
-        static T owner(M T::*);
-
-        using StateType = decltype(owner(Member));
-        using Value = typename detail::MemberValue<decltype(Member)>::type;
-        std::vector<std::function<void(Target&, const Value&)>> handlers;
-
-        template <typename Handler>
-        void add(Handler handler) { handlers.emplace_back(std::move(handler)); }
-
-        void deliver(Target& target, const detail::StateEvent& event) {
-            const auto* update = std::any_cast<StateUpdate<StateType>>(&event.snapshots);
-            if (update && (event.initial || !update->previous ||
-                           !((*update->previous).*Member == (*update->current).*Member))) {
-                for (auto& handler : handlers) {
-                    handler(target, (*update->current).*Member);
+    template <typename StateType, typename Handler>
+    void install(iroha::Entity source, Handler handler) {
+        installers_.emplace_back([source, handler = std::move(handler)](iroha::Entity entity, WidgetRuntime& runtime) {
+            auto state = detail::resolve_source<StateType>(runtime.source, source);
+            auto active_handler = detail::own<Handler>(handler);
+            auto callback = [entity, active_handler](const StateUpdate<StateType>& event) {
+                if (auto* target = iroha::get<Target>(entity)) {
+                    if ((*active_handler)(*target, event) && event.previous && iroha::is_alive(entity)) {
+                        detail::widget_changed(entity);
+                    }
                 }
-            }
-        }
-    };
+            };
+            runtime.subscriptions.push_back(state.subscribe(WholeState<StateType>{}, callback));
+            callback({nullptr, state.snapshot()});
+        });
+    }
 
-    struct MemberEntry {
-        std::any handlers;
-        void (*deliver)(std::any&, Target&, const detail::StateEvent&);
-    };
-
-    std::vector<std::function<void(Target&, const detail::StateEvent&)>> whole_;
-    std::vector<MemberEntry> members_;
+    std::vector<std::function<void(iroha::Entity, WidgetRuntime&)>> installers_;
 };
 
 enum class SequenceDirection { horizontal, vertical, zindex };
@@ -495,7 +512,7 @@ struct Sequence : detail::RequiredComponent {
     ComponentSubscriptions<Sequence> subscriptions;
     static constexpr SequenceDirection direction = Direction;
 
-    void notify_children(const detail::StateEvent& event);
+
 };
 
 using Row = Sequence<SequenceDirection::horizontal>;
@@ -523,8 +540,8 @@ struct Button : detail::RequiredComponent {
     ComponentSubscriptions<Button> subscriptions;
 
     void activate() const {
-        if (enabled && on_click) {
-            on_click();
+        if (enabled) {
+            if (auto click = on_click) click();
         }
     }
 };
@@ -539,8 +556,8 @@ struct IconButton : detail::RequiredComponent {
     ComponentSubscriptions<IconButton> subscriptions;
 
     void activate() const {
-        if (enabled && on_click) {
-            on_click();
+        if (enabled) {
+            if (auto click = on_click) click();
         }
     }
 };
@@ -620,7 +637,7 @@ struct Radio : detail::RequiredComponent {
 
 // Renderer access to a group without exposing its option value type.
 struct RadioBinding {
-    const std::string* text = nullptr;
+    std::function<std::string()> text;
     std::function<bool()> selected;
     std::function<void()> select;
 };
@@ -630,82 +647,68 @@ struct RadioGroupView {
     std::function<RadioBinding(const Component&)> bind;
 };
 
-class Component {
+class Node {
 public:
+    Node() = default;
+
     template <typename T>
-        requires (!std::same_as<T, Component> &&
+        requires (!std::same_as<T, Node> &&
                   (std::derived_from<T, detail::RequiredComponent> || detail::HasFallback<T>) &&
                   std::copy_constructible<T>)
-    Component(const T& value) : value_(value) {
+    Node(const T& value) : recipe_(value) {
+        populate_ = &populate<T>;
         if constexpr (detail::HasFallback<T>) {
-            fallback_ = [](const std::any& stored) {
-                return std::any_cast<const T&>(stored).fallback();
+            fallback_ = [](const Node& node) {
+                if (node.entity_) {
+                    auto* children = iroha::get<iroha::Children>(node.entity_);
+                    return from_entity(children->entities.front());
+                }
+                return std::any_cast<const T&>(node.recipe_).fallback();
             };
         }
-        if constexpr (requires(const T& target) {
-            { target.radio_group() } -> std::same_as<RadioGroupView>;
+        if constexpr (requires(const T& target, iroha::Entity entity) {
+            { target.radio_group(entity) } -> std::same_as<RadioGroupView>;
         }) {
-            radio_group_ = [](const std::any& stored) {
-                return std::any_cast<const T&>(stored).radio_group();
-            };
+            radio_group_ = [](const Node& node) { return node.get_if<T>()->radio_group(node.entity()); };
         }
-        notify_ = [](std::any& stored, const detail::StateEvent& event) {
-            auto& target = std::any_cast<T&>(stored);
-            if constexpr (requires { target.subscriptions.notify(target, event); }) {
-                target.subscriptions.notify(target, event);
-            }
-            if constexpr (requires { target.notify_children(event); }) {
-                target.notify_children(event);
-            }
-        };
-        if constexpr (requires(const T& target) {
-            { target.mount() } -> std::same_as<std::shared_ptr<CompositeMount>>;
-        }) {
-            mount_ = [](const std::any& stored) { return std::any_cast<const T&>(stored).mount(); };
+        if constexpr (requires(T& target, iroha::Entity entity) { target.build_into(entity); }) {
+            composite_ = true;
         }
     }
+
+    [[nodiscard]] iroha::Entity entity() const { return entity_; }
+    [[nodiscard]] iroha::Entity create() const { return realize().entity(); }
+    [[nodiscard]] iroha::Factory<> factory(iroha::Entity parent = {}, const std::any& source = {}) const;
+    [[nodiscard]] Node realize(iroha::Entity parent = {}, const std::any& source = {}) const;
+    [[nodiscard]] static Node from_entity(iroha::Entity entity);
 
     template <typename T>
-    [[nodiscard]] const T* get_if() const noexcept { return std::any_cast<T>(&value_); }
-
-    template <typename T>
-    void notify(const StateUpdate<T>& update) { notify(detail::StateEvent{update}); }
-
-    void notify(const detail::StateEvent& event) {
-        if (value_.has_value()) {
-            notify_(value_, event);
-        }
+    [[nodiscard]] const T* get_if() const {
+        return entity_ ? iroha::get<T>(entity_) : std::any_cast<T>(&recipe_);
     }
 
-    [[nodiscard]] Component fallback() const {
-        if (!fallback_ || !value_.has_value()) {
-            throw std::logic_error("Component has no fallback");
-        }
-        return fallback_(value_);
+    [[nodiscard]] Node fallback() const {
+        if (!fallback_) throw std::logic_error("Clockwork node has no fallback");
+        return fallback_(*this);
     }
 
-    [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
-        return mount_ && value_.has_value() ? mount_(value_) : nullptr;
-    }
+    [[nodiscard]] std::shared_ptr<CompositeMount> mount() const;
 
     [[nodiscard]] RadioGroupView radio_group() const {
-        return radio_group_ && value_.has_value() ? radio_group_(value_) : RadioGroupView{};
+        return radio_group_ ? radio_group_(*this) : RadioGroupView{};
     }
 
 private:
-    std::any value_;
-    Component (*fallback_)(const std::any&) = nullptr;
-    void (*notify_)(std::any&, const detail::StateEvent&);
-    std::shared_ptr<CompositeMount> (*mount_)(const std::any&) = nullptr;
-    RadioGroupView (*radio_group_)(const std::any&) = nullptr;
-};
+    template <typename T>
+    static void populate(iroha::Entity entity, const std::any& recipe, const std::any& source);
 
-template <SequenceDirection Direction>
-void Sequence<Direction>::notify_children(const detail::StateEvent& event) {
-    for (auto& child : children) {
-        child.notify(event);
-    }
-}
+    std::any recipe_;
+    iroha::Entity entity_ = 0;
+    void (*populate_)(iroha::Entity, const std::any&, const std::any&) = nullptr;
+    Node (*fallback_)(const Node&) = nullptr;
+    RadioGroupView (*radio_group_)(const Node&) = nullptr;
+    bool composite_ = false;
+};
 
 template <typename T>
 struct RadioGroup : detail::RequiredComponent {
@@ -716,24 +719,29 @@ struct RadioGroup : detail::RequiredComponent {
 
     void set(T next) { value = std::move(next); }
 
-    void notify_children(const detail::StateEvent& event) {
-        for (auto& child : children) {
-            child.notify(event);
-        }
-    }
 
-    [[nodiscard]] RadioGroupView radio_group() const {
-        return {&children, [this](const Component& child) -> RadioBinding {
+
+    [[nodiscard]] RadioGroupView radio_group(iroha::Entity entity) const {
+        return {&children, [entity](const Component& child) -> RadioBinding {
             const auto* option = child.get_if<Radio<T>>();
             if (!option) {
                 return {};
             }
-            return {&option->text,
-                    [this, option] { return value == option->value; },
-                    [this, option] {
-                        if (value != option->value && on_change) {
-                            auto change = on_change;
-                            change(option->value);
+            auto child_entity = child.entity();
+            return {[child_entity] {
+                        auto* current = iroha::get<Radio<T>>(child_entity);
+                        return current ? current->text : std::string{};
+                    },
+                    [entity, child_entity] {
+                        auto* group = iroha::get<RadioGroup<T>>(entity);
+                        auto* current = iroha::get<Radio<T>>(child_entity);
+                        return group && current && group->value == current->value;
+                    },
+                    [entity, child_entity] {
+                        auto* group = iroha::get<RadioGroup<T>>(entity);
+                        auto* current = iroha::get<Radio<T>>(child_entity);
+                        if (group && current && group->value != current->value) {
+                            change_widget<RadioGroup<T>>(entity, current->value);
                         }
                     }};
         }};
@@ -742,37 +750,42 @@ struct RadioGroup : detail::RequiredComponent {
 
 namespace detail {
 
-// Copies get independent components while a mounted child keeps a stable identity.
 class SlotChild {
 public:
     SlotChild() = default;
 
     template <typename T>
         requires (!std::same_as<std::remove_cvref_t<T>, SlotChild> && std::constructible_from<Component, T>)
-    SlotChild(T&& child) : child_(own<Component>(std::forward<T>(child))), needs_initial_update_(true) {}
+    SlotChild(T&& child) : child_(own<Component>(std::forward<T>(child))) {}
 
     SlotChild(const SlotChild& other)
-        : child_(other.child_ ? own<Component>(*other.child_) : nullptr),
-          needs_initial_update_(other.needs_initial_update_) {}
+        : child_(other.child_ ? own<Component>(*other.child_) : nullptr), parent_(other.parent_) {}
     SlotChild(SlotChild&&) noexcept = default;
     SlotChild& operator=(SlotChild&&) noexcept = default;
     SlotChild& operator=(const SlotChild& other) { return *this = SlotChild(other); }
 
-    [[nodiscard]] std::shared_ptr<const Component> operator()() const { return child_; }
-
-    void notify(const StateEvent& event) {
-        if (child_) {
-            if (std::exchange(needs_initial_update_, false) && !event.initial) {
-                child_->notify(StateEvent{event.snapshots, true});
-            } else {
-                child_->notify(event);
+    [[nodiscard]] std::shared_ptr<const Component> operator()() const {
+        if (parent_) {
+            auto* children = iroha::get<iroha::Children>(parent_);
+            if (!children || children->entities.empty()) {
+                child_.reset();
+            } else if (!child_ || child_->entity() != children->entities.front()) {
+                child_ = own<Component>(Node::from_entity(children->entities.front()));
             }
         }
+        return child_;
     }
 
+    void realize(iroha::Entity parent, const std::any& source) {
+        if (child_) *child_ = child_->realize(parent, source);
+        parent_ = parent;
+    }
+
+    void bind_parent(iroha::Entity parent) { parent_ = parent; }
+
 private:
-    std::shared_ptr<Component> child_;
-    bool needs_initial_update_ = false;
+    mutable std::shared_ptr<Component> child_;
+    iroha::Entity parent_ = 0;
 };
 
 }
@@ -780,12 +793,36 @@ private:
 struct Slot : detail::RequiredComponent {
     detail::SlotChild child;
     ComponentSubscriptions<Slot> subscriptions;
+    iroha::Entity entity = 0;
 
     [[nodiscard]] bool empty() const { return !child(); }
-    void clear() { child = {}; }
-    void set_child(Component next) { child = std::move(next); }
-
-    void notify_children(const detail::StateEvent& event) { child.notify(event); }
+    void clear() {
+        if (empty()) return;
+        if (entity) iroha::destroy_tree(child()->entity());
+        child = {};
+        if (entity) {
+            child.bind_parent(entity);
+            detail::widget_changed(entity);
+        }
+    }
+    void set_child(Component next) {
+        if (entity) {
+            auto previous = child();
+            if (previous && next.entity() == previous->entity()) return;
+            auto* runtime = iroha::get<WidgetRuntime>(entity);
+            next = next.realize(entity, runtime->source);
+            if (previous) iroha::destroy_tree(previous->entity());
+        }
+        child = std::move(next);
+        if (entity) {
+            child.bind_parent(entity);
+            detail::widget_changed(entity);
+        }
+    }
+    void mount_child(iroha::Entity parent, const std::any& source) {
+        entity = parent;
+        child.realize(parent, source);
+    }
 };
 
 template <typename T>
@@ -797,6 +834,11 @@ public:
         if (auto mount = state_.lock()) {
             return mount->state;
         }
+        throw std::logic_error("Clockwork context is no longer mounted");
+    }
+
+    [[nodiscard]] iroha::Entity entity() const {
+        if (auto mount = state_.lock()) return mount->entity;
         throw std::logic_error("Clockwork context is no longer mounted");
     }
 
@@ -835,6 +877,7 @@ private:
 
 struct CompositeMount {
     Component root;
+    iroha::Entity entity = 0;
     std::function<void()> on_change;
     std::shared_ptr<void> source;
     Subscription subscription;
@@ -876,9 +919,15 @@ struct Composite {
         return with(StateSource<T>{std::move(source)});
     }
 
+    [[nodiscard]] Component with(iroha::Entity source) const {
+        return with(StateSource<T>{source});
+    }
+
     [[nodiscard]] Component with(StateSource<T> source) const {
         return Mountable{.build = build, .notify = notify, .state = std::move(source)};
     }
+
+    [[nodiscard]] iroha::Factory<> factory() const { return (*this)().factory(); }
 
 private:
     struct Mountable : detail::RequiredComponent {
@@ -886,19 +935,21 @@ private:
         std::function<void(const T&)> notify;
         StateSource<T> state;
 
-        [[nodiscard]] std::shared_ptr<CompositeMount> mount() const {
-            auto source = state ? state : StateSource<T>{detail::own<State<T>>(T{})};
+        void build_into(iroha::Entity entity) {
+            if (!state) {
+                iroha::create_payload<T>(entity, T{});
+                state = StateSource<T>{entity};
+            }
+            auto source = state;
             auto presenting = detail::own<bool>(false);
-            auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source, presenting});
-            auto mounted = detail::own<CompositeMount>(
-                CompositeMount{
-                    .root = build(CompositeContext<T>{context}),
-                    .source = std::move(context),
-                    .presenting = std::move(presenting),
-                });
-            auto deliver = [weak = std::weak_ptr<CompositeMount>{mounted}, hook = notify](const StateUpdate<T>& update) {
-                if (auto mount = weak.lock()) {
-                    mount->root.notify(update);
+            auto context = detail::own<detail::MountState<T>>(detail::MountState<T>{source, presenting, entity});
+            auto& mounted = iroha::create_payload<CompositeMount>(entity);
+            mounted.entity = entity;
+            mounted.source = context;
+            mounted.presenting = presenting;
+            mounted.root = build(CompositeContext<T>{context}).realize(entity, source);
+            mounted.subscription = source.subscribe(WholeState<T>{}, [entity, hook = notify](const StateUpdate<T>& update) {
+                if (auto* mount = iroha::get<CompositeMount>(entity)) {
                     if (hook) {
                         hook(*update.current);
                     }
@@ -906,12 +957,114 @@ private:
                         mount->present(mount->on_change);
                     }
                 }
-            };
-            mounted->subscription = source.subscribe(WholeState<T>{}, deliver);
-            deliver({nullptr, source.snapshot()});
-            return mounted;
+            });
+            if (notify) notify(*source.snapshot());
         }
     };
 };
+
+inline Node Node::from_entity(iroha::Entity entity) {
+    auto* node = iroha::get<Node>(entity);
+    if (!node) throw std::invalid_argument("Entity is not a Clockwork node");
+    return *node;
+}
+
+inline Node Node::realize(iroha::Entity parent, const std::any& source) const {
+    if (entity_) {
+        if (!iroha::is_alive(entity_)) throw std::logic_error("Clockwork node is no longer alive");
+        if (parent) iroha::set_parent(entity_, parent);
+        return *this;
+    }
+    return from_entity(factory(parent, source)());
+}
+
+inline iroha::Factory<> Node::factory(iroha::Entity parent, const std::any& source) const {
+    if (!populate_ || entity_) throw std::logic_error("Clockwork factory requires a node recipe");
+    return iroha::Factory<>{.build = [recipe = *this, parent, source](iroha::Entity entity) {
+        if (parent) iroha::set_parent(entity, parent);
+        auto live = recipe;
+        live.entity_ = entity;
+        live.recipe_.reset();
+        iroha::create_payload<Node>(entity, std::move(live));
+        recipe.populate_(entity, recipe.recipe_, source);
+    }};
+}
+
+template <typename T>
+void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any& source) {
+    if (!iroha::find_component_definition<Widget<T>>()) {
+        Widget<T> behaviors;
+        if constexpr (requires(const T& widget) { widget.activate(); }) {
+            behaviors.activate = [](const iroha::Component& self) {
+                self.shared<T>()->activate();
+            };
+        }
+        if constexpr (requires { behaviors.change; }) {
+            behaviors.change = [](const iroha::Component& self, typename Widget<T>::Value value) {
+                auto* runtime = self.shared<WidgetRuntime>();
+                if (runtime && !runtime->presenting) {
+                    if (auto change = self.shared<T>()->on_change) change(std::move(value));
+                }
+            };
+        }
+        iroha::define(iroha::ComponentDefinition<Widget<T>>{
+            .behaviors = std::move(behaviors),
+            .shared = {
+                iroha::require_payload<T>([]() -> std::unique_ptr<T> {
+                    if constexpr (std::default_initializable<T>) return std::make_unique<T>();
+                    throw std::logic_error("Clockwork widget requires a recipe");
+                }),
+                iroha::require_payload<WidgetChanged>(),
+                iroha::require_payload<WidgetRuntime>()
+            }
+        });
+    }
+    auto& runtime = iroha::create_payload<WidgetRuntime>(entity);
+    runtime.source = source;
+    auto& widget = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
+    iroha::create_component<Widget<T>>(entity);
+    runtime.subscriptions.push_back(detail::subscribe_entity<T>(entity, [entity](const StateUpdate<T>&) {
+        detail::widget_changed(entity);
+    }));
+    if constexpr (requires(T& target) { target.build_into(entity); }) {
+        widget.build_into(entity);
+    }
+    if constexpr (requires(T& target) { target.children; }) {
+        for (auto& child : widget.children) child = child.realize(entity, source);
+    }
+    if constexpr (requires(T& target) { target.mount_child(entity, source); }) {
+        widget.mount_child(entity, source);
+    }
+    if constexpr (detail::HasFallback<T>) {
+        std::size_t depth = 0;
+        for (auto* parent = iroha::get<iroha::Parent>(entity); parent && parent->entity;
+             parent = iroha::get<iroha::Parent>(*parent->entity)) {
+            auto* ancestor = iroha::get<Node>(*parent->entity);
+            if (!ancestor || !ancestor->fallback_) break;
+            if (++depth >= 32) throw std::logic_error("Clockwork fallback chain exceeds 32 steps");
+        }
+        widget.fallback().realize(entity, source);
+    }
+    if constexpr (requires(T& target) { target.subscriptions.connect(entity, runtime); }) {
+        widget.subscriptions.connect(entity, runtime);
+    }
+}
+
+namespace detail {
+struct TreeOwner {
+    iroha::Entity entity;
+    ~TreeOwner() { iroha::destroy_tree(entity); }
+};
+}
+
+inline std::shared_ptr<CompositeMount> Node::mount() const {
+    if (!composite_) return nullptr;
+    if (entity_) {
+        return std::shared_ptr<CompositeMount>{std::shared_ptr<void>{}, iroha::get<CompositeMount>(entity_)};
+    }
+    auto realized = realize();
+    auto owner = std::shared_ptr<detail::TreeOwner>(new detail::TreeOwner{realized.entity()});
+    return std::shared_ptr<CompositeMount>{owner, iroha::get<CompositeMount>(realized.entity())};
+}
 
 }

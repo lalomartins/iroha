@@ -21,7 +21,7 @@ struct CounterState {
 using Count = StateMember<&CounterState::count>;
 
 const auto CounterDemo = Composite<CounterState>{
-    .build = [](auto context) -> Component {
+    .build = [](auto context) -> Node {
         return Sequence{.children = {
             Text{}
             .watch(

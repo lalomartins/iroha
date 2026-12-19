@@ -14,6 +14,21 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
 
     QWidget window;
+    if (app.arguments().contains(QStringLiteral("--counter"))) {
+        window.resize(480, 180);
+        window.setWindowTitle(QStringLiteral("Clockwork Counter"));
+        const auto counter = clockwork::ui::demo::CounterDemo.factory()();
+        int result;
+        {
+            auto host = clockwork::qt::Host{window};
+            host.set_root(counter);
+            window.show();
+            result = app.exec();
+        }
+        iroha::destroy_tree(counter);
+        return result;
+    }
+
     window.resize(1024, 720);
     window.setWindowTitle(QApplication::translate("toplevel", "Demo"));
 
@@ -21,7 +36,7 @@ int main(int argc, char** argv) {
 
     auto host = clockwork::qt::Host{window};
     host.set_root(clockwork::ui::Column{.children = {
-        clockwork::ui::gallery::Gallery.with(shared),
+        clockwork::ui::gallery::Gallery.with(shared->entity()),
         clockwork::ui::Separator{},
         clockwork::ui::demo::CounterDemo(),
     }});

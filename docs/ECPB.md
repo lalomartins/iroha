@@ -251,6 +251,24 @@ On emission, the first receiver is the emitter itself. After all local observers
 
 Destroying an entity detaches it from its parent and its children, which remain live entities. Hierarchy links belong to their entities because their payloads are shared. Manage link changes through `set_parent` and `clear_parent` so both payloads remain consistent.
 
+## Factories
+
+A `Factory<Args...>` provides a construction Behavior with a target Entity followed by typed initializer arguments. Calling the Factory allocates an Entity and invokes that Behavior. For example:
+
+```cpp
+const Factory<std::string> named{
+    .build = [](Entity self, std::string name) {
+        create_payload<Name>(self, std::move(name));
+    }
+};
+
+Entity object = named("Iroha");
+```
+
+A Factory can also populate an existing live Entity via `named.apply(entity, "Iroha")`. That keeps its handle and leaves unrelated data alone; its construction Behavior determines how to configure or replace existing Payloads and Components. A Factory may create children and associate them using `set_parent`.
+
+When construction of a new entity fails, its attached tree is destroyed. Application to an existing Entity leaves responsibility for its changes with the construction Behavior. Destroy an owned tree explicitly using `destroy_tree(root)`; ordinary `destroy_entity` detaches its children.
+
 ## Constructing more complex payloads
 
 `require_payload<T>()` default-constructs `T` when a component requires a missing payload. For types needing specific constructor arguments, supply a factory that returns a `std::unique_ptr<T>`.
@@ -294,6 +312,8 @@ An initializer that throws also removes its component instance and newly constru
 | `destroy_component<C>(entity)` | Destroy the component and its owned payloads |
 | `set_parent(child, parent, propagate)` | Set or change the parent relationship; propagation defaults to true |
 | `clear_parent(child)` | Detach a child from its parent |
+| `destroy_tree(root)` | Destroy an entity and its descendant tree |
+| `Factory<Args...>` | Construct an Entity; `apply(entity, args...)` populates an existing Entity |
 | `observe<T>(entity, behavior)` | Register an event behavior and return its observer ID |
 | `unobserve(entity, id)` | Remove a registered observer |
 | `emit<T>(entity, payload)` | Replace a shared payload and deliver an event |

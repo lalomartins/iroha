@@ -447,6 +447,36 @@ void change_aware_updates() {
     destroy_entity(parent);
 }
 
+void factories() {
+    const Factory<int> factory{.build = [](Entity self, int value) {
+        create_payload<ObservableState>(self, value, "factory");
+        Entity child = create_entity();
+        set_parent(child, self);
+        create_payload<Shared>(child, "child");
+    }};
+    auto first = factory(7);
+    auto child = get<Children>(first)->entities.front();
+    check(get<ObservableState>(first)->count == 7 && get<Shared>(child)->text == "child",
+        "Factory did not construct its entity tree");
+    auto existing = create_entity();
+    create_payload<Standalone>(existing);
+    check(factory.apply(existing, 9) == existing && get<Standalone>(existing)
+        && get<ObservableState>(existing)->count == 9, "Factory application lost identity or existing data");
+    destroy_tree(first);
+    check(!is_alive(first) && !is_alive(child), "Factory tree was not destroyed");
+    destroy_tree(existing);
+
+    Entity failed_root{}, failed_child{};
+    const Factory<> failing{.build = [&](Entity self) {
+        failed_root = self;
+        failed_child = create_entity();
+        set_parent(failed_child, self);
+        throw std::runtime_error("factory failed");
+    }};
+    expect_throw<std::runtime_error>([&] { failing(); });
+    check(!is_alive(failed_root) && !is_alive(failed_child), "Failed factory leaked its tree");
+}
+
 }
 
 int main() {
@@ -458,6 +488,7 @@ int main() {
         observable_hierarchy();
         observable_failures();
         change_aware_updates();
+        factories();
         handles();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {

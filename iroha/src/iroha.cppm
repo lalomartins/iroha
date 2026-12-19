@@ -518,12 +518,16 @@ bool destroy_entity(Entity entity) {
     std::erase_if(detail::components, [entity](const auto& entry) {
         return entry.first.first == entity;
     });
-    for (auto& [type, table] : detail::payloads) {
-        std::erase_if(table, [entity](const auto& entry) {
-            return entry.first.first == entity;
-        });
-    }
     detail::handles.release(entity);
+    for (auto& [type, table] : detail::payloads) {
+        for (;;) {
+            auto entry = table.lower_bound({entity, std::nullopt});
+            if (entry == table.end() || entry->first.first != entity) break;
+            // Payload destructors may release other entities. Run them outside map erasure.
+            auto value = std::move(entry->second);
+            table.erase(entry);
+        }
+    }
     return true;
 }
 
@@ -631,6 +635,42 @@ void clear_parent(Entity child) {
     detail::clear_parent(child);
 }
 
+bool destroy_tree(Entity root) {
+    if (!is_alive(root)) {
+        return false;
+    }
+    if (auto* children = get<Children>(root)) {
+        auto descendants = children->entities;
+        for (auto child : descendants) {
+            destroy_tree(child);
+        }
+    }
+    return destroy_entity(root);
+}
+
+// The same construction behavior can populate a new or existing entity.
+template <typename... Args>
+struct Factory {
+    Behavior<void(Entity, Args...)> build;
+
+    Entity operator()(Args... args) const {
+        auto entity = create_entity();
+        try {
+            return apply(entity, std::forward<Args>(args)...);
+        } catch (...) {
+            destroy_tree(entity);
+            throw;
+        }
+    }
+
+    Entity apply(Entity entity, Args... args) const {
+        detail::require_alive(entity);
+        build(entity, std::forward<Args>(args)...);
+        detail::require_alive(entity);
+        return entity;
+    }
+};
+
 template <typename T>
 ObserverId observe(Entity entity, Behavior<void(const Event<T>&)> observer) {
     if (!observer) {
@@ -695,9 +735,10 @@ export namespace iroha {
 template <typename T>
     requires std::copy_constructible<T>
 void emit(Entity entity, T payload) {
+    detail::current_payload<T>(entity);
     auto next = std::shared_ptr<T>(new T(std::move(payload)));
     detail::enqueue_emission([entity, next = std::move(next)] {
-        detail::commit(entity, detail::current_payload<T>(entity), next);
+        if (is_alive(entity)) detail::commit(entity, detail::current_payload<T>(entity), next);
     });
 }
 
@@ -709,14 +750,16 @@ void set(Entity entity, const T& payload) {
     }
     auto next = std::shared_ptr<T>(new T(payload));
     detail::enqueue_emission([entity, next = std::move(next)] {
-        detail::set_payload(entity, next);
+        if (is_alive(entity)) detail::set_payload(entity, next);
     });
 }
 
 template <typename T, typename Edit>
     requires std::copy_constructible<T> && std::invocable<Edit&, T&>
 void update(Entity entity, Edit edit) {
+    detail::current_payload<T>(entity);
     detail::enqueue_emission([entity, edit = std::move(edit)]() mutable {
+        if (!is_alive(entity)) return;
         auto next = std::shared_ptr<T>(new T(detail::current_payload<T>(entity)));
         std::invoke(edit, *next);
         detail::set_payload(entity, std::move(next));

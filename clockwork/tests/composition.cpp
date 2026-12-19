@@ -3,6 +3,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -169,6 +170,89 @@ void verify_initial_slot_child() {
     check(changed.child()->get_if<Text>()->text == "replacement", "slot accepts a replacement");
 }
 
+struct GameState {
+    int score = 10;
+    bool operator==(const GameState&) const = default;
+};
+
+void verify_entity_nodes() {
+    using Score = StateMember<&GameState::score>;
+    using Count = StateMember<&TestState::unrelated>;
+    const auto game = iroha::create_entity();
+    iroha::create_payload<GameState>(game);
+
+    const Composite<TestState> screen{
+        .build = [game](auto context) -> Node {
+            return Row{.children = {
+                Text{}.watch(game, Score{}, [](Text& text, int value) {
+                    text.set_text(std::to_string(value));
+                }),
+                Input<int>{}.bind_two_way(game, Score{}),
+                Text{}.watch(Count{}, [](Text& text, int value) {
+                    text.set_text(std::to_string(value));
+                }),
+                Slot{.child = Button{.text = "Initial"}}
+            }};
+        }
+    };
+    auto entity = screen.factory()();
+    check(iroha::get<TestState>(entity) && !iroha::get<GameState>(entity),
+          "Composite's own state did not live on its entity");
+    auto* mount = iroha::get<CompositeMount>(entity);
+    auto row = mount->root.entity();
+    auto children = iroha::get<iroha::Children>(row)->entities;
+    check(iroha::get<iroha::Parent>(row)->entity == entity && children.size() == 4,
+          "Composite hierarchy did not match its node tree");
+    auto label = children[0], input = children[1], own_label = children[2], slot = children[3];
+    check(iroha::find_component<Widget<Text>>(label) && iroha::get<Text>(label)->text == "10"
+        && iroha::get<Text>(own_label)->text == "7", "Initial external and local watches did not run");
+    check(iroha::get<Input<int>>(input)->value == 10, "External binding did not read game state");
+    change_widget<Input<int>>(input, 12);
+    check(iroha::get<GameState>(game)->score == 12 && iroha::get<Text>(label)->text == "12",
+          "External binding did not write the actual game entity");
+    present_widget(input, [&] { change_widget<Input<int>>(input, 99); });
+    check(iroha::get<GameState>(game)->score == 12, "Presentation feedback was not blocked");
+    iroha::update<TestState>(entity, [](auto& value) { value.unrelated = 13; });
+    check(iroha::get<Text>(own_label)->text == "13" && iroha::get<Text>(label)->text == "12",
+          "Local state and external state were mixed");
+
+    auto original = iroha::get<iroha::Children>(slot)->entities.front();
+    iroha::get<Slot>(slot)->set_child(Text{.text = "Replacement"});
+    auto replacement = iroha::get<iroha::Children>(slot)->entities.front();
+    check(!iroha::is_alive(original) && iroha::get<Text>(replacement)->text == "Replacement",
+          "Replacing a Slot did not replace the real subtree");
+    iroha::get<Slot>(slot)->clear();
+    check(!iroha::is_alive(replacement) && iroha::get<iroha::Children>(slot)->entities.empty(),
+          "Clearing a Slot did not release the real subtree");
+
+    iroha::destroy_tree(entity);
+    check(!iroha::is_alive(entity) && !iroha::is_alive(row) && !iroha::is_alive(label)
+        && iroha::is_alive(game), "Destroying UI incorrectly retained nodes or destroyed external state");
+    check(iroha::get<iroha::Observers>(game)->entries.empty(), "Unmount retained external observers");
+    iroha::set<GameState>(game, {14});
+    iroha::destroy_entity(game);
+}
+
+void verify_slot_unmount_during_delivery() {
+    using Count = StateMember<&TestState::unrelated>;
+    const Composite<TestState> screen{
+        .build = [](auto) -> Node {
+            return Slot{.child = Text{}.watch(Count{}, [](Text& text, int value) {
+                text.set_text(std::to_string(value));
+            })}.watch(Count{}, [](Slot& slot, int value) {
+                if (value == 0) slot.clear();
+            });
+        }
+    };
+    auto mount = screen().mount();
+    const auto slot = mount->root.entity();
+    auto child = iroha::get<iroha::Children>(slot)->entities.front();
+    iroha::update<TestState>(mount->entity, [](auto& value) { value.unrelated = 0; });
+    check(!iroha::is_alive(child) && iroha::get<Slot>(slot)->empty(),
+        "A removed child survived its source event");
+    iroha::update<TestState>(mount->entity, [](auto& value) { value.unrelated = 2; });
+}
+
 }
 
 int main() {
@@ -176,6 +260,8 @@ int main() {
         verify_shared_state();
         verify_projected_state();
         verify_initial_slot_child();
+        verify_entity_nodes();
+        verify_slot_unmount_during_delivery();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

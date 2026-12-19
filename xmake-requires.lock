@@ -58,7 +58,7 @@
         ["catch2 3.x#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "dc36fed211161ad72d6af40a87f5f1e59a69efd9",
+                commit = "5f3e2caabcdfe21f6f7c917be68a5ada21167cb6",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "v3.16.1"
@@ -66,7 +66,7 @@
         ["cmake#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "dc36fed211161ad72d6af40a87f5f1e59a69efd9",
+                commit = "5f3e2caabcdfe21f6f7c917be68a5ada21167cb6",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "4.3.4"
@@ -74,7 +74,7 @@
         ["ninja#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "dc36fed211161ad72d6af40a87f5f1e59a69efd9",
+                commit = "5f3e2caabcdfe21f6f7c917be68a5ada21167cb6",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "v1.13.2"

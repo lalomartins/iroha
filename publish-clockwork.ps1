@@ -17,7 +17,7 @@ try {
     xmake build clockwork-qt
     if ($LASTEXITCODE -ne 0) { throw 'Could not build Clockwork and its Qt adapter' }
 
-    foreach ($component in 'clockwork', 'clockwork-qt') {
+    foreach ($component in 'iroha', 'clockwork', 'clockwork-qt') {
         xmake install --packages=n -o "build/sdk/$Platform/$Architecture/$Mode/$component" $component
         if ($LASTEXITCODE -ne 0) { throw "Could not publish $component" }
     }

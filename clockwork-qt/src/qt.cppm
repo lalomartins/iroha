@@ -1,6 +1,7 @@
 module;
 
 #include <functional>
+#include <memory>
 
 export module clockwork.qt;
 
@@ -22,10 +23,15 @@ public:
     Host& operator=(const Host&) = delete;
 
     void set_root(const ui::Component& component);
+    void set_root(iroha::Entity entity);
 
 private:
     QVBoxLayout* layout_;
     std::function<void()> refresh_;
+    std::shared_ptr<void> lifetime_;
+    iroha::Entity root_ = 0;
+    iroha::ObserverId observer_ = 0;
+    bool owns_root_ = false;
 };
 
 }
