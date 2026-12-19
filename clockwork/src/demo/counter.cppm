@@ -21,9 +21,10 @@ struct CounterState {
 using Count = StateMember<&CounterState::count>;
 
 const auto CounterDemo = Composite<CounterState>{
+    .node_id = "counter",
     .build = [](auto context) -> Node {
-        return Sequence{.children = {
-            Text{}
+        return Sequence{.node_id = "counter-controls", .children = {
+            Text{.node_id = "count-label"}
             .watch(
                 Count{},
                 [](Text& target, int count) {
@@ -31,6 +32,7 @@ const auto CounterDemo = Composite<CounterState>{
                         "Button clicked " + std::to_string(count) + " times");
                 }),
             Button{
+                .node_id = "increment",
                 .text = "Increment",
                 .on_click = [context] {
                     context.update([](CounterState& current) {
@@ -38,7 +40,7 @@ const auto CounterDemo = Composite<CounterState>{
                     });
                 },
             },
-            Slot{}
+            Slot{.node_id = "reset-slot"}
             .watch(
                 Count{},
                 [context](Slot& target, int count) {
@@ -46,6 +48,7 @@ const auto CounterDemo = Composite<CounterState>{
                         target.clear();
                     } else if (target.empty()) {
                         target.set_child(Button{
+                            .node_id = "reset",
                             .text = "Reset",
                             .on_click = [context] {
                                 context.emit(CounterState{});

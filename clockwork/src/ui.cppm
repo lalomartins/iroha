@@ -6,9 +6,11 @@ module;
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -289,6 +291,11 @@ struct CompositeMount;
 
 struct WidgetChanged {};
 
+struct NodeId {
+    std::string value;
+    bool operator==(const NodeId&) const = default;
+};
+
 struct Clicked {};
 
 template <typename T>
@@ -523,6 +530,7 @@ enum class SequenceDirection { horizontal, vertical, zindex };
 
 template <SequenceDirection Direction = SequenceDirection::horizontal>
 struct Sequence : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     std::vector<Component> children;
     ComponentSubscriptions<Sequence> subscriptions;
     static constexpr SequenceDirection direction = Direction;
@@ -538,9 +546,12 @@ enum class SimpleTextStyle {
     normal, strong, emphasized, title, header1, header2, header3, caption, fineprint,
 };
 
-struct Separator : detail::RequiredComponent {};
+struct Separator : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+};
 
 struct Text : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     std::string text;
     SimpleTextStyle style = SimpleTextStyle::normal;
     ComponentSubscriptions<Text> subscriptions;
@@ -549,6 +560,7 @@ struct Text : detail::RequiredComponent {
 };
 
 struct Button : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     std::string text;
     std::function<void()> on_click;
     bool enabled = true;
@@ -567,6 +579,7 @@ struct Button : detail::RequiredComponent {
 enum class Icons { back, forward };
 
 struct IconButton : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     Icons icon;
     std::string label;
     std::function<void()> on_click;
@@ -585,6 +598,7 @@ struct IconButton : detail::RequiredComponent {
 
 template <typename Widget>
 struct BooleanControl : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     bool value = false;
     std::function<void(bool)> on_change;
     ComponentSubscriptions<BooleanControl> subscriptions;
@@ -604,6 +618,7 @@ inline float unit_value(float value) {
 }
 
 struct ProgressBar : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     float value = 0.0f;
     ComponentSubscriptions<ProgressBar> subscriptions;
 
@@ -611,6 +626,7 @@ struct ProgressBar : detail::RequiredComponent {
 };
 
 struct Slider : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     float value = 0.0f;
     std::function<void(float)> on_change;
     ComponentSubscriptions<Slider> subscriptions;
@@ -623,6 +639,7 @@ struct Input;
 
 template <>
 struct Input<std::string> : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     std::string value;
     int lines = 1;
     std::function<void(std::string)> on_change;
@@ -634,6 +651,7 @@ struct Input<std::string> : detail::RequiredComponent {
 template <typename T>
     requires (std::same_as<T, int> || std::same_as<T, float>)
 struct Input<T> : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     T value{};
     T min = std::numeric_limits<T>::lowest();
     T max = std::numeric_limits<T>::max();
@@ -652,6 +670,7 @@ struct Input<T> : detail::RequiredComponent {
 
 template <typename T>
 struct Radio : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     T value;
     std::string text;
 };
@@ -670,6 +689,8 @@ struct RadioGroupView {
 
 class Node {
 public:
+    std::optional<std::string> node_id;
+
     Node() = default;
 
     template <typename T>
@@ -677,6 +698,9 @@ public:
                   (std::derived_from<T, detail::RequiredComponent> || detail::HasFallback<T>) &&
                   std::copy_constructible<T>)
     Node(const T& value) : recipe_(value) {
+        if constexpr (requires { std::optional<std::string>{value.node_id}; }) {
+            node_id = std::optional<std::string>{value.node_id};
+        }
         populate_ = &populate<T>;
         if constexpr (detail::HasFallback<T>) {
             fallback_ = [](const Node& node) {
@@ -702,6 +726,13 @@ public:
     [[nodiscard]] iroha::Factory<> factory(iroha::Entity parent = {}, const std::any& source = {}) const;
     [[nodiscard]] Node realize(iroha::Entity parent = {}, const std::any& source = {}) const;
     [[nodiscard]] static Node from_entity(iroha::Entity entity);
+
+    [[nodiscard]] Node with_id(std::optional<std::string> id) const {
+        if (entity_) throw std::logic_error("Clockwork node ID override requires a recipe");
+        auto recipe = *this;
+        recipe.node_id = std::move(id);
+        return recipe;
+    }
 
     template <typename T>
     [[nodiscard]] const T* get_if() const {
@@ -733,6 +764,7 @@ private:
 
 template <typename T>
 struct RadioGroup : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     T value;
     std::vector<Component> children;
     std::function<void(T)> on_change;
@@ -812,6 +844,7 @@ private:
 }
 
 struct Slot : detail::RequiredComponent {
+    std::optional<std::string> node_id;
     detail::SlotChild child;
     ComponentSubscriptions<Slot> subscriptions;
     iroha::Entity entity = 0;
@@ -919,6 +952,7 @@ struct CompositeMount {
 
 template <typename T>
 struct Composite {
+    std::optional<std::string> node_id;
     std::function<Component(CompositeContext<T>)> build;
     std::function<void(const T&)> notify;
 
@@ -945,7 +979,7 @@ struct Composite {
     }
 
     [[nodiscard]] Component with(StateSource<T> source) const {
-        return Mountable{.build = build, .notify = notify, .state = std::move(source)};
+        return Node{Mountable{.build = build, .notify = notify, .state = std::move(source)}}.with_id(node_id);
     }
 
     [[nodiscard]] iroha::Factory<> factory() const { return (*this)().factory(); }
@@ -990,6 +1024,21 @@ inline Node Node::from_entity(iroha::Entity entity) {
     return *node;
 }
 
+[[nodiscard]] inline std::optional<iroha::Entity> find_node(iroha::Entity root, std::string_view node_id) {
+    std::vector<iroha::Entity> pending{root};
+    while (!pending.empty()) {
+        auto entity = pending.back();
+        pending.pop_back();
+        if (const auto* id = iroha::get<NodeId>(entity); id && id->value == node_id) {
+            return entity;
+        }
+        if (const auto* children = iroha::get<iroha::Children>(entity)) {
+            pending.insert(pending.end(), children->entities.rbegin(), children->entities.rend());
+        }
+    }
+    return std::nullopt;
+}
+
 inline Node Node::realize(iroha::Entity parent, const std::any& source) const {
     if (entity_) {
         if (!iroha::is_alive(entity_)) throw std::logic_error("Clockwork node is no longer alive");
@@ -1005,8 +1054,12 @@ inline iroha::Factory<> Node::factory(iroha::Entity parent, const std::any& sour
         if (parent) iroha::set_parent(entity, parent);
         auto live = recipe;
         live.entity_ = entity;
+        live.node_id.reset();
         live.recipe_.reset();
         iroha::create_payload<Node>(entity, std::move(live));
+        if (recipe.node_id) {
+            iroha::create_payload<NodeId>(entity, *recipe.node_id);
+        }
         recipe.populate_(entity, recipe.recipe_, source);
     }};
 }
@@ -1050,6 +1103,9 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
     auto& runtime = iroha::create_payload<WidgetRuntime>(entity);
     runtime.source = source;
     auto& widget = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
+    if constexpr (requires { widget.node_id.reset(); }) {
+        widget.node_id.reset();
+    }
     iroha::create_component<Widget<T>>(entity);
     if constexpr (clickable) {
         widget.entity = entity;

@@ -29,6 +29,28 @@ Every live Clockwork node, including a Composite, has its own Iroha Entity. The 
 
 `Composite<T>` retains its declarative `build(context)` DSL. Its Factory creates the Composite Entity, gives it a fresh shared state Payload by default, and realizes the returned recipe as a child. The Qt Host can own a tree constructed from a recipe or present an existing Entity owned by the application.
 
+### Node IDs
+
+Every built-in node recipe accepts an optional `node_id` as its first designated property. A supplied ID creates a shared `NodeId` Payload on the live Entity. An omitted ID or `std::nullopt` creates no such Payload.
+
+```cpp
+auto root = Node{Column{.node_id = "panel", .children = {
+    Button{.node_id = "confirm", .text = "Confirm"}
+}}}.create();
+
+if (auto button = find_node(root, "confirm")) {
+    iroha::listen<Clicked>(*button, [](const iroha::Event<Clicked>& event) {
+        // Handle the click from event.emitter.
+    });
+}
+```
+
+`find_node(root, id)` returns an optional Entity. It searches the root itself and its descendants in depth-first tree order. Duplicate IDs are allowed; lookup returns the first match in the chosen subtree, so repeated Composites can reuse internal IDs.
+
+A Composite can declare its own `node_id`, or an individual use can override it with `MyComposite().with_id("instance")`. The ID belongs to the Composite Entity itself, and its visual root can have a separate ID. `with_id(std::nullopt)` removes a recipe's assigned ID.
+
+The live `NodeId` Payload is the source of truth. Lookup follows the current Iroha hierarchy and Payloads, so it reflects Slot changes, destruction, and renaming through `iroha::set<NodeId>()`.
+
 ## Observable state and bindings
 
 The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:
