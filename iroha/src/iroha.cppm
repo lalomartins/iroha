@@ -17,6 +17,8 @@ module;
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <typeindex>
 #include <utility>
@@ -45,6 +47,8 @@ public:
 
     static const Entity None;
     [[nodiscard]] static Entity create();
+    [[nodiscard]] static Entity create(Entity world);
+    [[nodiscard]] static Entity create_named(Entity world, std::string_view name);
     [[nodiscard]] bool is_alive() const;
     bool destroy() const;
     bool destroy_tree() const;
@@ -201,6 +205,12 @@ struct ParentOf {};
 struct WorldRef {
     Entity entity = Entity::None;
     bool operator==(const WorldRef&) const = default;
+};
+
+struct EntityRegistry {};
+
+struct EntityRegistryState {
+    std::map<std::string, Entity, std::less<>> entities;
 };
 
 template <typename T>
@@ -771,6 +781,23 @@ bool destroy_component(Entity entity) {
     return detail::destroy_component(entity, typeid(Contract));
 }
 
+void register_entity(Entity world, std::string_view name, Entity entity) {
+    const auto* registry = find_component<EntityRegistry>(world);
+    if (!registry) {
+        throw std::invalid_argument("Entity has no EntityRegistry component");
+    }
+    detail::require_alive(entity);
+    registry->get<EntityRegistryState>()->entities.insert_or_assign(std::string{name}, entity);
+}
+
+[[nodiscard]] Entity find_entity(Entity world, std::string_view name) {
+    const auto* registry = find_component<EntityRegistry>(world);
+    if (!registry) return Entity::None;
+    const auto& entities = registry->get<EntityRegistryState>()->entities;
+    auto entry = entities.find(name);
+    return entry != entities.end() && is_alive(entry->second) ? entry->second : Entity::None;
+}
+
 Entity get_world(Entity entity) {
     const auto* reference = get<WorldRef>(entity);
     return reference && find_component<World>(reference->entity) ? reference->entity : Entity::None;
@@ -987,6 +1014,28 @@ export namespace iroha {
 
 Entity Entity::create() {
     return iroha::create_entity();
+}
+
+Entity Entity::create(Entity world) {
+    auto entity = create();
+    try {
+        entity.set_world(world);
+        return entity;
+    } catch (...) {
+        entity.destroy();
+        throw;
+    }
+}
+
+Entity Entity::create_named(Entity world, std::string_view name) {
+    auto entity = create(world);
+    try {
+        iroha::register_entity(world, name, entity);
+        return entity;
+    } catch (...) {
+        entity.destroy();
+        throw;
+    }
 }
 
 bool Entity::is_alive() const {
@@ -1365,6 +1414,7 @@ const Factory<WorldInit> World::factory{.build = [](Entity entity, WorldInit ini
     detail::validate_time_scale(init.time_scale);
     if (!find_component<World>(entity)) create_component<World>(entity);
     if (!find_component<WorldClock>(entity)) create_component<WorldClock>(entity);
+    if (!find_component<EntityRegistry>(entity)) create_component<EntityRegistry>(entity);
     set_epoch(entity, init.epoch);
     detail::change_clock_speed(detail::world_clock(entity), init.time_scale, init.paused);
 }};
@@ -1382,6 +1432,7 @@ const bool builtins_registered = [] {
     define(ComponentDefinition<ParentOf>{.shared = {require_payload<Children>()}});
     define(ComponentDefinition<Observable>{.shared = {require_payload<Observers>()}});
     define(ComponentDefinition<World>{});
+    define(ComponentDefinition<EntityRegistry>{.owned = {require_payload<EntityRegistryState>()}});
     iroha::register_payload<WorldRef>();
     define(ComponentDefinition<WorldClock>{
         .behaviors = {

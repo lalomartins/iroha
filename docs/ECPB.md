@@ -302,9 +302,10 @@ Associate an Entity with a World using `set_world(entity, world)` or `entity.set
 
 ```cpp
 Entity world = World::create({.time_scale = 60.0});
-Entity actor = Entity::create();
-actor.set_world(world);
+Entity actor = Entity::create(world);
 ```
+
+`Entity::create(world)` allocates a new Entity and establishes its World reference in one operation.
 
 `Component::world()` resolves the associated World Entity. `entity.world()` and `get_world(entity)` perform the same lookup. For example, within a component Behavior:
 
@@ -318,7 +319,25 @@ actor.set_world(world);
 
 The helpers manage the shared WorldRef Payload internally. Setting a World does not validate or take ownership of its target, and setting it to `Entity::None` clears the association. Looking up a missing, stale or non-World reference returns `Entity::None`. An operation such as `timer()` that requires a valid clock will reject that null Entity. Destroying a World does not destroy unrelated entities that refer to it.
 
-`World::create()` uses the static `World::factory` to create a World and a WorldClock together. Its optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity adds missing components and configures its clock.
+`World::create()` uses the static `World::factory` to create a World with a WorldClock and an EntityRegistry. Its optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity adds missing components and configures its clock.
+
+## Named entities
+
+An EntityRegistry associates string names with Entity handles. Each world created by `World::create()` has its own registry, so different worlds can use the same names.
+
+```cpp
+auto world = World::create();
+auto player = Entity::create_named(world, "player");
+
+// From a Behavior belonging to any component linked to this world:
+// auto player = find_entity(self.world(), "player");
+```
+
+`register_entity()` copies the name and associates it with a live Entity. Registering the same name again replaces the previous association. Names are case-sensitive. `find_entity()` returns `Entity::None` when the name is absent, its target has been destroyed, or the registry is unavailable.
+
+`Entity::create_named(world, name)` creates an Entity linked to the supplied World and registers its name there. If registration fails, the newly created Entity is destroyed.
+
+Registrations refer to entities without owning them or modifying their World associations. An EntityRegistry can also be added to any Entity using `entity.add<EntityRegistry>()`. Its map is an owned Payload, so destroying the registry discards the associations. Applying the World Factory again preserves existing entries.
 
 ## WorldClock
 
@@ -417,6 +436,8 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | Operation | Meaning |
 |---|---|
 | `Entity::create()` | Allocate a live entity handle |
+| `Entity::create(world)` | Create an Entity linked to a World |
+| `Entity::create_named(world, name)` | Create and register a named Entity linked to a World |
 | `entity.is_alive()` | Check whether a handle identifies a live entity |
 | `entity.destroy()` | Destroy an entity and its components and payloads |
 | `register_payload<T>()` | Register a payload type explicitly |
@@ -440,7 +461,9 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `child.clear_parent()` | Detach a child from its parent |
 | `root.destroy_tree()` | Destroy an entity and its descendant tree |
 | `Factory<Args...>` | Construct an Entity; `apply(entity, args...)` populates an existing Entity |
-| `World::create(init)` | Create a World and configure its WorldClock |
+| `World::create(init)` | Create a World with a WorldClock and EntityRegistry |
+| `register_entity(world, name, entity)` | Register or replace a named Entity in the registry |
+| `find_entity(world, name)` | Look up a live named Entity or return `Entity::None` |
 | `entity.listen<T>(behavior)` | Listen for general typed events and return an observer ID |
 | `entity.observe<T>(behavior)` | Listen for changes to a Payload of type `T` |
 | `entity.unobserve(id)` | Remove a registered observer |

@@ -912,6 +912,60 @@ void worlds() {
     destroy_entity(existing);
 }
 
+void entity_registries() {
+    auto world = World::create();
+    auto other_world = World::create();
+    auto player = Entity::create(world);
+    check(world.component<EntityRegistry>() && other_world.component<EntityRegistry>(),
+        "World factory omitted the EntityRegistry");
+    check(find_entity(world, "player") == Entity::None, "Empty registry returned an entity");
+    check(player.is_alive() && player.world() == world && !player.get<Parent>(),
+        "Entity creation did not establish the World reference independently of hierarchy");
+
+    register_entity(world, "player", player);
+    auto other_player = Entity::create_named(other_world, "player");
+    check(other_player.is_alive() && other_player.world() == other_world,
+        "Named entity creation omitted its World reference");
+    check(find_entity(player.world(), "player") == player && find_entity(other_world, "player") == other_player,
+        "Named lookup crossed registry boundaries");
+    auto name = std::string{"alias"};
+    register_entity(world, name, player);
+    name.clear();
+    check(find_entity(world, "alias") == player && find_entity(world, "Player") == Entity::None,
+        "Registry did not own its names or preserve case");
+
+    World::factory.apply(world, {.time_scale = 2.0});
+    check(find_entity(world, "player") == player, "Reapplying World factory discarded registry entries");
+    player.destroy();
+    auto replacement = Entity::create();
+    check(find_entity(world, "player") == Entity::None && find_entity(world, "alias") == Entity::None,
+        "Stale entry resolved to a subsequently allocated Entity");
+    register_entity(world, "player", replacement);
+    register_entity(world, "player", other_player);
+    check(find_entity(world, "player") == other_player, "Re-registering a name failed");
+    expect_throw<std::invalid_argument>([&] { register_entity(world, "player", player); });
+    check(find_entity(world, "player") == other_player, "Invalid registration overwrote a live entry");
+
+    check(find_entity(replacement, "player") == Entity::None && find_entity(Entity::None, "player") == Entity::None,
+        "Lookup without a registry failed");
+    expect_throw<std::invalid_argument>([&] { register_entity(replacement, "player", other_player); });
+    expect_throw<std::invalid_argument>([&] { (void)Entity::create_named(replacement, "player"); });
+    expect_throw<std::invalid_argument>([] { (void)Entity::create_named(Entity::None, "player"); });
+    replacement.add<EntityRegistry>();
+    register_entity(replacement, "player", other_player);
+    check(find_entity(replacement, "player") == other_player, "Standalone registry lookup failed");
+    replacement.remove<EntityRegistry>();
+    replacement.add<EntityRegistry>();
+    check(find_entity(replacement, "player") == Entity::None, "Recreated registry retained owned entries");
+
+    world.destroy();
+    check(find_entity(world, "player") == Entity::None && other_player.is_alive(),
+        "Destroying a registry affected a registered Entity");
+    other_world.destroy();
+    replacement.destroy();
+    other_player.destroy();
+}
+
 }
 
 int main() {
@@ -932,6 +986,7 @@ int main() {
         world_clock_lifecycle();
         independent_world_clocks();
         worlds();
+        entity_registries();
         handles();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {
