@@ -240,6 +240,213 @@ void handles() {
     }
 }
 
+struct Initialized {};
+struct BadInitializer {};
+
+void component_initializers() {
+    define(ComponentDefinition<Initialized>{
+        .shared = {require_payload<Shared>()},
+        .owned = {require_payload<Owned>([] { return std::make_unique<Owned>(5); })},
+        .initializer = [](const Component& self) {
+            check(find_component<Initialized>(self.entity()) == &self, "Initializer cannot find its instance");
+            check(self.get<Owned>() && self.shared<Shared>(), "Initializer ran before payload construction");
+            self.get<Owned>()->value++;
+            self.shared<Shared>()->text += "init";
+        }
+    });
+    define(ComponentDefinition<BadInitializer>{
+        .shared = {require_payload<Shared>(), require_payload<NewShared>()},
+        .owned = {require_payload<Owned>([] { return std::make_unique<Owned>(1); })},
+        .initializer = [](const Component&) { throw std::runtime_error("initializer failed"); }
+    });
+    Entity entity = create_entity();
+    create_payload<Shared>(entity, "existing");
+    expect_throw<std::runtime_error>([&] { create_component<BadInitializer>(entity); });
+    check(!find_component<BadInitializer>(entity) && !get<NewShared>(entity) && Owned::live == 0,
+        "Failed initializer leaked component or payloads");
+    check(get<Shared>(entity)->text == "existing", "Failed initializer lost existing shared data");
+    auto& first = create_component<Initialized>(entity);
+    check(first.get<Owned>()->value == 6 && get<Shared>(entity)->text == "existinginit",
+        "Initializer did not run");
+    destroy_component<Initialized>(entity);
+    auto& second = create_component<Initialized>(entity);
+    check(second.get<Owned>()->value == 6 && get<Shared>(entity)->text == "existinginitinit",
+        "Initializer did not run on recreation");
+    destroy_entity(entity);
+}
+
+struct ObservableState {
+    int count = 0;
+    std::string label = "initial";
+    bool operator==(const ObservableState&) const = default;
+};
+
+struct IdentityOnly {
+    int value;
+};
+
+void observable_hierarchy() {
+    Entity root = create_entity();
+    Entity parent = create_entity();
+    Entity child = create_entity();
+    set_parent(child, parent);
+    set_parent(parent, root);
+    check(find_component<ChildOf>(child) && find_component<ParentOf>(parent),
+        "Hierarchy components missing");
+    check(get<Parent>(child)->entity == parent && get<Parent>(child)->propagate,
+        "Parent payload incorrect");
+    check(get<Children>(parent)->entities == std::vector{child}, "Children payload incorrect");
+    expect_throw<std::invalid_argument>([&] { set_parent(root, child); });
+    expect_throw<std::invalid_argument>([&] { set_parent(child, child); });
+    create_payload<ObservableState>(child);
+
+    std::vector<Event<ObservableState>> events;
+    auto record = [&](const Event<ObservableState>& event) {
+        events.push_back(event);
+        check(event.emitter == child, "Propagation changed emitter");
+        check(get<ObservableState>(child)->count == event.current->count,
+            "Observer saw an uncommitted or out-of-order value");
+    };
+    auto local = observe<ObservableState>(child, [&](const Event<ObservableState>& event) {
+        record(event);
+        if (event.current->count == 1) {
+            update<ObservableState>(child, [](auto& next) { ++next.count; });
+            update<ObservableState>(child, [](auto& next) { next.label = "updated"; });
+        }
+    });
+    observe<ObservableState>(parent, record);
+    observe<ObservableState>(root, record);
+    get<ObservableState>(child)->label = "silent";
+    check(events.empty(), "Direct assignment emitted an event");
+    emit<ObservableState>(child, {1, "silent"});
+    check(events.size() == 9, "Nested updates did not propagate in order");
+    for (std::size_t i = 0; i < events.size(); i += 3) {
+        check(events[i].receiver == child && events[i + 1].receiver == parent
+            && events[i + 2].receiver == root, "Incorrect propagation order");
+        check(events[i].current == events[i + 1].current && events[i].current == events[i + 2].current,
+            "Propagation changed event snapshot");
+    }
+    check(events[0].previous->count == 0 && events[0].current->count == 1
+        && events[3].current->count == 2 && events[6].current->label == "updated",
+        "Update snapshots incorrect");
+    check(get<ObservableState>(child)->count == 2 && get<ObservableState>(child)->label == "updated",
+        "Partial updates lost unchanged fields");
+    get<ObservableState>(child)->label = "later";
+    check(events[6].current->label == "updated", "Event snapshot changed after direct assignment");
+
+    events.clear();
+    set_parent(parent, root, false);
+    emit<ObservableState>(child, {3, "stopped"});
+    check(events.size() == 2 && events.back().receiver == parent, "Propagation ignored parent flag");
+    set_parent(child, parent, false);
+    events.clear();
+    emit<ObservableState>(child, {4, "local"});
+    check(events.size() == 1 && events[0].receiver == child, "Propagation ignored child flag");
+    check(unobserve(child, local) && !unobserve(child, local), "Observer removal failed");
+    events.clear();
+    emit<ObservableState>(child, {5, "removed"});
+    check(events.empty(), "Removed observer received another event");
+
+    set_parent(child, root);
+    check(get<Children>(parent)->entities.empty(), "Reparenting left an old child link");
+    check(get<Children>(root)->entities == std::vector{parent, child}, "Reparenting missed new child");
+    clear_parent(child);
+    check(!get<Parent>(child)->entity && get<Children>(root)->entities == std::vector{parent},
+        "Clearing parent left a link");
+    set_parent(child, parent);
+    destroy_entity(parent);
+    check(!get<Parent>(child)->entity && get<Children>(root)->entities.empty(),
+        "Destroying parent left stale hierarchy links");
+    set_parent(child, root);
+    destroy_entity(child);
+    check(get<Children>(root)->entities.empty(), "Destroying child left stale parent link");
+    check(!get<Observers>(child), "Destroyed entity retained observers");
+    destroy_entity(root);
+}
+
+void observable_failures() {
+    Entity entity = create_entity();
+    expect_throw<std::invalid_argument>([&] { emit<ObservableState>(entity, {}); });
+    create_payload<ObservableState>(entity);
+
+    expect_throw<std::runtime_error>([&] {
+        update<ObservableState>(entity, [](auto& next) {
+            next.count = 99;
+            throw std::runtime_error("edit failed");
+        });
+    });
+    check(get<ObservableState>(entity)->count == 0, "Failed edit changed the payload");
+
+    auto observer = observe<ObservableState>(entity, [&](const Event<ObservableState>&) {
+        update<ObservableState>(entity, [](auto& next) { ++next.count; });
+        throw std::runtime_error("observer failed");
+    });
+    expect_throw<std::runtime_error>([&] { emit<ObservableState>(entity, {1, "committed"}); });
+    check(get<ObservableState>(entity)->count == 1, "Observer failure undid commit or ran queued edit");
+    unobserve(entity, observer);
+
+    int calls = 0;
+    observe<ObservableState>(entity, [&](const Event<ObservableState>&) { ++calls; });
+    emit<ObservableState>(entity, {1, "committed"});
+    check(calls == 1 && get<ObservableState>(entity)->count == 1,
+        "Explicit equal emission failed or delivery did not recover");
+    destroy_entity(entity);
+    expect_throw<std::invalid_argument>([&] { emit<ObservableState>(entity, {}); });
+}
+
+void change_aware_updates() {
+    Entity parent = create_entity();
+    Entity child = create_entity();
+    create_payload<ObservableState>(child);
+    create_payload<IdentityOnly>(child, 1);
+    auto* initial = get<ObservableState>(child);
+    set<ObservableState>(child, *initial);
+    set<ObservableState>(child, {0, "initial"});
+    check(get<ObservableState>(child) == initial, "Unchanged set replaced an unobserved payload");
+    set<ObservableState>(child, {1, "silent"});
+    check(get<ObservableState>(child)->count == 1 && get<ObservableState>(child)->label == "silent",
+        "Unobserved set did not replace payload");
+
+    set_parent(child, parent);
+    int calls = 0;
+    auto observer = observe<ObservableState>(parent, [&](const Event<ObservableState>& event) {
+        ++calls;
+        check(event.emitter == child && event.receiver == parent, "Set did not propagate to parent");
+        // A feedback write of the observed value must not emit again.
+        check(calls < 3, "Equal feedback caused an emission loop");
+        set<ObservableState>(child, *event.current);
+    });
+    auto* current = get<ObservableState>(child);
+    set<ObservableState>(child, *current);
+    set<ObservableState>(child, {1, "silent"});
+    update<ObservableState>(child, [](auto& next) { next.count = 1; });
+    check(calls == 0 && get<ObservableState>(child) == current, "No-op updates emitted or replaced payload");
+    update<ObservableState>(child, [](auto& next) { ++next.count; });
+    check(calls == 1 && get<ObservableState>(child)->count == 2
+        && get<ObservableState>(child)->label == "silent", "Update did not emit a changed value");
+    emit<ObservableState>(child, {2, "silent"});
+    check(calls == 2, "Explicit equal emission was suppressed");
+    unobserve(parent, observer);
+
+    int identity_calls = 0;
+    observe<IdentityOnly>(parent, [&](const Event<IdentityOnly>& event) {
+        ++identity_calls;
+        check(event.current->value == 1, "Incorrect non-comparable payload");
+    });
+    auto* existing = get<IdentityOnly>(child);
+    set<IdentityOnly>(child, *existing);
+    check(identity_calls == 0 && get<IdentityOnly>(child) == existing, "Identical object was replaced");
+    set<IdentityOnly>(child, {1});
+    check(identity_calls == 1, "Distinct non-comparable object did not emit");
+    set_parent(child, parent, false);
+    set<IdentityOnly>(child, {2});
+    check(identity_calls == 1 && get<IdentityOnly>(child)->value == 2,
+        "Non-propagating set failed to replace payload silently");
+
+    destroy_entity(child);
+    destroy_entity(parent);
+}
+
 }
 
 int main() {
@@ -247,6 +454,10 @@ int main() {
         component_lifetimes();
         failed_creation();
         payload_requirements();
+        component_initializers();
+        observable_hierarchy();
+        observable_failures();
+        change_aware_updates();
         handles();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {

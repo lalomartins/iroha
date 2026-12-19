@@ -1,8 +1,10 @@
 module;
 
+#include <algorithm>
 #include <atomic>
 #include <concepts>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -102,6 +104,42 @@ struct ComponentDefinition {
     Contract behaviors;
     std::vector<RequiredPayload> shared;
     std::vector<RequiredPayload> owned;
+    Behavior<void(const Component&)> initializer;
+};
+
+struct Parent {
+    std::optional<Entity> entity;
+    bool propagate = true;
+};
+
+struct Children {
+    std::vector<Entity> entities;
+};
+
+// The built-in component types provide the corresponding shared payloads.
+struct ChildOf {};
+struct ParentOf {};
+
+template <typename T>
+struct Event {
+    Entity emitter;
+    Entity receiver;
+    std::shared_ptr<const T> previous;
+    std::shared_ptr<const T> current;
+};
+
+using ObserverId = std::uint64_t;
+
+struct Observers {
+    using Handler = Behavior<void(Entity, Entity, const std::shared_ptr<const void>&,
+                                  const std::shared_ptr<const void>&)>;
+    struct Entry {
+        ObserverId id;
+        std::type_index type;
+        Handler handler;
+    };
+    std::vector<std::shared_ptr<Entry>> entries;
+    ObserverId next_id = 1;
 };
 
 }
@@ -192,6 +230,7 @@ struct Definition {
     std::shared_ptr<const void> definition;
     const std::vector<RequiredPayload>* shared;
     const std::vector<RequiredPayload>* owned;
+    const Behavior<void(const Component&)>* initializer;
 };
 
 std::map<std::type_index, Definition> definitions;
@@ -298,11 +337,24 @@ const Component& create_component(Entity entity, std::type_index type) {
             created.emplace_back(&table, key);
         }
     };
+    bool inserted = false;
     try {
         create_payloads(*definition.shared, std::nullopt);
         create_payloads(*definition.owned, id);
-        return components.emplace(std::pair{entity, type}, Component{entity, type, id}).first->second;
+        Component instance{entity, type, id};
+        auto entry = components.emplace(std::pair{entity, type}, instance);
+        inserted = entry.second;
+        if (!inserted) {
+            throw std::logic_error("Entity already has this Component");
+        }
+        if (*definition.initializer) {
+            (*definition.initializer)(entry.first->second);
+        }
+        return components.at({entity, type});
     } catch (...) {
+        if (inserted) {
+            components.erase({entity, type});
+        }
         for (auto& [table, key] : created) {
             table->erase(key);
         }
@@ -330,6 +382,122 @@ bool destroy_component(Entity entity, std::type_index type) {
     return true;
 }
 
+void clear_parent(Entity child) {
+    auto* link = static_cast<Parent*>(get_payload(child, typeid(Parent), std::nullopt));
+    if (!link || !link->entity) {
+        return;
+    }
+    auto* children = static_cast<Children*>(get_payload(*link->entity, typeid(Children), std::nullopt));
+    if (children) {
+        std::erase(children->entities, child);
+    }
+    link->entity.reset();
+}
+
+void detach_hierarchy(Entity entity) {
+    clear_parent(entity);
+    auto* children = static_cast<Children*>(get_payload(entity, typeid(Children), std::nullopt));
+    if (children) {
+        for (auto child : children->entities) {
+            auto* link = static_cast<Parent*>(get_payload(child, typeid(Parent), std::nullopt));
+            if (link && link->entity == entity) {
+                link->entity.reset();
+            }
+        }
+    }
+}
+
+std::deque<std::move_only_function<void()>> emissions;
+bool delivering = false;
+
+void enqueue_emission(std::move_only_function<void()> operation) {
+    emissions.push_back(std::move(operation));
+    if (delivering) {
+        return;
+    }
+    delivering = true;
+    try {
+        while (!emissions.empty()) {
+            auto next = std::move(emissions.front());
+            emissions.pop_front();
+            next();
+        }
+    } catch (...) {
+        emissions.clear();
+        delivering = false;
+        throw;
+    }
+    delivering = false;
+}
+
+std::optional<Entity> propagated_parent(Entity entity) {
+    auto* link = static_cast<Parent*>(get_payload(entity, typeid(Parent), std::nullopt));
+    return link && link->propagate ? link->entity : std::nullopt;
+}
+
+bool is_observed(Entity emitter, std::type_index type) {
+    std::set<Entity> visited;
+    for (auto receiver = std::optional<Entity>{emitter};
+         receiver && handles.alive(*receiver) && visited.insert(*receiver).second;
+         receiver = propagated_parent(*receiver)) {
+        auto* observers = static_cast<Observers*>(get_payload(*receiver, typeid(Observers), std::nullopt));
+        if (observers && std::ranges::any_of(observers->entries, [type](const auto& entry) {
+            return entry->type == type;
+        })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> previous,
+             std::shared_ptr<const void> current) {
+    std::set<Entity> visited;
+    for (Entity receiver = emitter; handles.alive(receiver) && visited.insert(receiver).second;) {
+        auto* observers = static_cast<Observers*>(get_payload(receiver, typeid(Observers), std::nullopt));
+        if (observers) {
+            auto entries = observers->entries;
+            for (const auto& entry : entries) {
+                if (!handles.alive(receiver)) {
+                    break;
+                }
+                if (entry->type == type) {
+                    entry->handler(emitter, receiver, previous, current);
+                }
+            }
+        }
+        auto parent = propagated_parent(receiver);
+        if (!parent) {
+            break;
+        }
+        receiver = *parent;
+    }
+}
+
+void replace_payload(Entity entity, std::type_index type, std::shared_ptr<void> replacement) {
+    require_alive(entity);
+    auto& entry = payloads.at(type).at({entity, std::nullopt});
+    entry = std::move(replacement);
+}
+
+ObserverId add_observer(Entity entity, std::type_index type, Observers::Handler handler) {
+    require_alive(entity);
+    auto* observers = static_cast<Observers*>(get_payload(entity, typeid(Observers), std::nullopt));
+    if (!observers) {
+        observers = static_cast<Observers*>(create_shared_payload(entity, typeid(Observers), [] {
+            return std::make_shared<Observers>();
+        }));
+    }
+    if (observers->next_id == std::numeric_limits<ObserverId>::max()) {
+        throw std::overflow_error("Observer IDs exhausted");
+    }
+    auto id = observers->next_id++;
+    observers->entries.push_back(std::make_shared<Observers::Entry>(Observers::Entry{
+        id, type, std::move(handler)
+    }));
+    return id;
+}
+
 }
 
 export namespace iroha {
@@ -346,6 +514,7 @@ bool destroy_entity(Entity entity) {
     if (!is_alive(entity)) {
         return false;
     }
+    detail::detach_hierarchy(entity);
     std::erase_if(detail::components, [entity](const auto& entry) {
         return entry.first.first == entity;
     });
@@ -394,7 +563,9 @@ template <typename Contract>
 void define(ComponentDefinition<Contract> definition) {
     auto stored = std::shared_ptr<const ComponentDefinition<Contract>>(
         new ComponentDefinition<Contract>(std::move(definition)));
-    detail::register_definition(typeid(Contract), {stored, &stored->shared, &stored->owned});
+    detail::register_definition(typeid(Contract), {
+        stored, &stored->shared, &stored->owned, &stored->initializer
+    });
 }
 
 template <typename Contract>
@@ -426,5 +597,141 @@ template <typename Contract>
 bool destroy_component(Entity entity) {
     return detail::destroy_component(entity, typeid(Contract));
 }
+
+void set_parent(Entity child, Entity parent, bool propagate = true) {
+    detail::require_alive(child);
+    detail::require_alive(parent);
+    std::set<Entity> visited;
+    for (auto ancestor = std::optional<Entity>{parent}; ancestor;) {
+        if (*ancestor == child || !visited.insert(*ancestor).second) {
+            throw std::invalid_argument("Parent relationship would create a cycle");
+        }
+        auto* link = get<Parent>(*ancestor);
+        ancestor = link ? link->entity : std::nullopt;
+    }
+
+    if (!find_component<ChildOf>(child)) {
+        create_component<ChildOf>(child);
+    }
+    if (!find_component<ParentOf>(parent)) {
+        create_component<ParentOf>(parent);
+    }
+
+    auto& link = *get<Parent>(child);
+    if (link.entity != parent) {
+        get<Children>(parent)->entities.push_back(child);
+        detail::clear_parent(child);
+        link.entity = parent;
+    }
+    link.propagate = propagate;
+}
+
+void clear_parent(Entity child) {
+    detail::require_alive(child);
+    detail::clear_parent(child);
+}
+
+template <typename T>
+ObserverId observe(Entity entity, Behavior<void(const Event<T>&)> observer) {
+    if (!observer) {
+        throw std::invalid_argument("Observer needs a Behavior");
+    }
+    return detail::add_observer(entity, typeid(T),
+        [observer = std::move(observer)](Entity emitter, Entity receiver,
+            const std::shared_ptr<const void>& previous, const std::shared_ptr<const void>& current) {
+            observer(Event<T>{emitter, receiver, std::static_pointer_cast<const T>(previous),
+                              std::static_pointer_cast<const T>(current)});
+        });
+}
+
+bool unobserve(Entity entity, ObserverId id) {
+    auto* observers = get<Observers>(entity);
+    return observers && std::erase_if(observers->entries, [id](const auto& entry) {
+        return entry->id == id;
+    }) != 0;
+}
+
+}
+
+namespace iroha::detail {
+
+template <typename T>
+const T& current_payload(Entity entity) {
+    auto* current = iroha::get<T>(entity);
+    if (!current) {
+        throw std::invalid_argument("Entity has no shared Payload of this type");
+    }
+    return *current;
+}
+
+template <typename T>
+void commit(Entity entity, const T& previous, std::shared_ptr<T> next) {
+    auto previous_snapshot = std::shared_ptr<const T>(new const T(previous));
+    auto current_snapshot = std::shared_ptr<const T>(new const T(*next));
+    replace_payload(entity, typeid(T), std::move(next));
+    publish(entity, typeid(T), std::move(previous_snapshot), std::move(current_snapshot));
+}
+
+template <typename T>
+void set_payload(Entity entity, std::shared_ptr<T> next) {
+    const auto& previous = current_payload<T>(entity);
+    const auto& candidate = *next;
+    if constexpr (requires { { previous == candidate } -> std::convertible_to<bool>; }) {
+        if (previous == candidate) {
+            return;
+        }
+    }
+    if (is_observed(entity, typeid(T))) {
+        commit(entity, previous, std::move(next));
+    } else {
+        replace_payload(entity, typeid(T), std::move(next));
+    }
+}
+
+}
+
+export namespace iroha {
+
+template <typename T>
+    requires std::copy_constructible<T>
+void emit(Entity entity, T payload) {
+    auto next = std::shared_ptr<T>(new T(std::move(payload)));
+    detail::enqueue_emission([entity, next = std::move(next)] {
+        detail::commit(entity, detail::current_payload<T>(entity), next);
+    });
+}
+
+template <typename T>
+    requires std::copy_constructible<T>
+void set(Entity entity, const T& payload) {
+    if (std::addressof(detail::current_payload<T>(entity)) == std::addressof(payload)) {
+        return;
+    }
+    auto next = std::shared_ptr<T>(new T(payload));
+    detail::enqueue_emission([entity, next = std::move(next)] {
+        detail::set_payload(entity, next);
+    });
+}
+
+template <typename T, typename Edit>
+    requires std::copy_constructible<T> && std::invocable<Edit&, T&>
+void update(Entity entity, Edit edit) {
+    detail::enqueue_emission([entity, edit = std::move(edit)]() mutable {
+        auto next = std::shared_ptr<T>(new T(detail::current_payload<T>(entity)));
+        std::invoke(edit, *next);
+        detail::set_payload(entity, std::move(next));
+    });
+}
+
+}
+
+namespace iroha::detail {
+
+const bool builtins_registered = [] {
+    define(ComponentDefinition<ChildOf>{.shared = {require_payload<Parent>()}});
+    define(ComponentDefinition<ParentOf>{.shared = {require_payload<Children>()}});
+    iroha::register_payload<Observers>();
+    return true;
+}();
 
 }
