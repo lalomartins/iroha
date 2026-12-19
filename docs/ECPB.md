@@ -98,7 +98,7 @@ The second component can mutate the same `Name` payload.
 define(ComponentDefinition<Renamer>{
     .behaviors = {
         .rename = [](const Component& self, const std::string& name) {
-            set<Name>(self.entity(), Name{name});
+            self.entity().set(Name{name});
         }
     },
     .shared = {require_payload<Name>()}
@@ -108,26 +108,28 @@ define(ComponentDefinition<Renamer>{
 ## 3. Create an entity and its components
 
 ```cpp
-Entity entity = create_entity();
-create_payload<Name>(entity, "world");
+Entity entity = Entity::create();
+entity.add(Name{"world"});
 
-create_component<Greeter>(entity);
-const auto& renamer = create_component<Renamer>(entity);
+entity.add<Greeter>();
+const auto& renamer = entity.add<Renamer>();
 ```
 
-`create_entity()` allocates an identity. `create_payload<Name>()` creates shared data directly on that entity, forwarding any additional arguments to its constructor.
+`Entity::create()` allocates an identity.
 
-When Iroha creates the `Greeter`, it reuses the existing `Name` and creates its owned `GreetingCount`. When it creates the `Renamer`, it reuses the same `Name`. If we omitted the explicit `create_payload<Name>()` call, the first component requiring it would create the shared payload automatically.
+`Entity` is a 32-bit typed handle. Its zero value, `Entity::None`, represents an absent Entity and converts to false in a condition. Lookup operations that return Entities use this value when no match exists.
 
-The returned `Component` references represent live instances. Each provides its entity, type (`type()`) and optional instance ID (`id()`). The behaviors and payload requirements are held in the registered type definition. All instances of a component type use the same definition.
+When Iroha creates the `Greeter`, it reuses the existing `Name` and creates its owned `GreetingCount`. When it creates the `Renamer`, it reuses the same `Name`. If we omitted the explicit `entity.add()` call, the first component requiring it would create the shared payload automatically.
 
-Given an entity handle, you can retrieve one of its existing components with `find_component<Greeter>(entity)`. This returns a pointer to the instance, or `nullptr` if it is absent.
+The `entity.add<C>()` overload creates a Component of registered type `C` and returns its instance. The value overload `entity.add(payload)` creates shared data, while `entity.emplace<T>(args...)` constructs shared data directly in its storage. The returned `Component` references represent live instances. Each provides its entity, type (`type()`) and optional instance ID (`id()`). The behaviors and payload requirements are held in the registered type definition. All instances of a component type use the same definition.
+
+Given an entity handle, you can retrieve one of its existing components with `entity.component<Greeter>()`. This returns a pointer to the instance, or `nullptr` if it is absent.
 
 ## 4. Observe payload changes
 
 ```cpp
-observe<Name>(entity, [](const StateEvent<Name>& event) {
-    if (const auto* greeter = find_component<Greeter>(event.receiver)) {
+entity.observe<Name>([](const StateEvent<Name>& event) {
+    if (const auto* greeter = event.receiver.component<Greeter>()) {
         component_behaviors<Greeter>().greet(*greeter);
     }
 });
@@ -140,7 +142,7 @@ component_behaviors<Renamer>().rename(renamer, "Iroha"); // Unchanged; no greeti
 
 Inside the behavior, `self.shared<Name>()` looks up the entity's shared name, and `self.get<GreetingCount>()` selects the payload owned by the greeting component. Both methods return pointers that can be dereferenced when the required payloads exist, or `nullptr` when absent. A component without an ID has no owned payloads, so its `get<T>()` always returns `nullptr`.
 
-With an entity handle, use the free function `get<T>(entity)` to look up shared payloads or pass a component ID as the second argument to look up owned payloads.
+With an entity handle, use `entity.get<T>()` to look up shared payloads. Use the Component instance for owned data, or the free function `get<T>(entity, id)` if you have its component ID.
 
 The first two lines of output are
 
@@ -154,8 +156,8 @@ The change made by the renamer is visible to the greeter because they access the
 ## 5. Destroy and recreate components
 
 ```cpp
-destroy_component<Greeter>(entity);
-create_component<Greeter>(entity);
+entity.remove<Greeter>();
+entity.add<Greeter>();
 ```
 
 Destroying the `Greeter` removes its owned `GreetingCount`. The shared `Name` remains on the entity even when no component requires it. The new `Greeter` receives a new component ID and a fresh count, and it reuses the existing name.
@@ -171,7 +173,7 @@ Pointers and references to a destroyed component or payload become invalid, so r
 Finally, destroy the entity.
 
 ```cpp
-destroy_entity(entity);
+entity.destroy();
 ```
 
 This destroys all of its remaining components and payloads and releases the entity handle. The old handle becomes invalid. A subsequent entity allocation may reuse the handle's slot with a new generation, protecting lookups from stale handles.
@@ -181,39 +183,39 @@ This destroys all of its remaining components and payloads and releases the enti
 An `Event<T>` contains the originating Entity (`emitter`), the receiving Entity (`receiver`), and immutable typed event data (`std::shared_ptr<const T> data`). Event data can be an ordinary C++ type, without being registered or stored as a Payload on the emitter.
 
 ```cpp
-Entity entity = create_entity();
+Entity entity = Entity::create();
 
 struct DamageTaken {
     int amount;
 };
 
-listen<DamageTaken>(entity, [](const Event<DamageTaken>& event) {
+entity.listen<DamageTaken>([](const Event<DamageTaken>& event) {
     std::cout << event.data->amount << '\n';
 });
 
-emit<DamageTaken>(entity, {20});
-destroy_entity(entity);
+entity.emit<DamageTaken>({20});
+entity.destroy();
 ```
 
-`listen<T>()` registers a typed event listener on an Entity, automatically creating its Observable Component if needed. `emit<T>()` delivers the event to matching listeners, including on propagating ancestors. Any Behavior can emit an event. Remove a listener by passing its returned ID and Entity to `unobserve()`.
+`listen<T>()` registers a typed event listener on an Entity, automatically creating its Observable Component if needed. `emit<T>()` delivers the event to matching listeners, including on propagating ancestors. Any Behavior can emit an event. Remove a listener by calling `entity.unobserve(id)` with its returned ID.
 
 ## Observables and partial updates
 
-The built-in `Observable` Component requires the `Observers` shared payload. You can create it explicitly with `create_component<Observable>(entity)`, or let `observe()` create it automatically. An observation belongs to the receiving entity, so it can also observe events propagated from descendants that have the relevant data.
+The built-in `Observable` Component requires the `Observers` shared payload. You can create it explicitly with `entity.add<Observable>()`, or let `observe()` create it automatically. An observation belongs to the receiving entity, so it can also observe events propagated from descendants that have the relevant data.
 
 Destroying the Observable Component deactivates delivery on that entity. Its shared observer registry survives, following the usual shared payload lifetime rules. Recreating the Component reactivates the existing registrations; `unobserve()` can remove registrations while the Component is absent.
 
 ```cpp
-Entity entity = create_entity();
-create_payload<Name>(entity);
+Entity entity = Entity::create();
+entity.emplace<Name>();
 
-auto observer = observe<Name>(entity, [](const StateEvent<Name>& event) {
+auto observer = entity.observe<Name>([](const StateEvent<Name>& event) {
     std::cout << event.data->previous->value << " -> " << event.data->current->value << '\n';
 });
 
-emit_state<Name>(entity, Name{"another name"});
+entity.emit_state(Name{"another name"});
 
-unobserve(entity, observer);
+entity.unobserve(observer);
 ```
 
 A `StateEvent<T>` is an alias for `Event<PayloadChanged<T>>`. Its event data contains immutable previous and current Payload snapshots (`std::shared_ptr<const T>`). Their values remain available even if the live Payload changes again. `observe<T>()` is shorthand for `listen<PayloadChanged<T>>()`. The unconditional `emit_state<T>()` operation commits a complete replacement before emitting the state event. Direct assignment through a mutable Payload pointer remains available for silent changes.
@@ -221,8 +223,8 @@ A `StateEvent<T>` is an alias for `Event<PayloadChanged<T>>`. Its event data con
 Use `set<T>()` for change-aware assignment. Passing the very same stored payload object is a no-op. If the type supports equality, a distinct but equal object is also a no-op. Otherwise, a distinct object is considered a change. A changed value is always committed, with event snapshots and delivery only when a matching observer exists on the entity or along its propagating parent chain.
 
 ```cpp
-set<Name>(entity, Name{"another name"}); // Equal to the last emitted value.
-set<Name>(entity, Name{"a new name"});
+entity.set(Name{"another name"}); // Equal to the last emitted value.
+entity.set(Name{"a new name"});
 ```
 
 This prevents feedback loops in which an observer writes the value it just received. Use `emit_state<T>()` when a state event should be delivered even if the value compares equal.
@@ -236,12 +238,12 @@ struct Appearance {
     bool operator==(const Appearance&) const = default;
 };
 
-create_payload<Appearance>(entity);
-update<Appearance>(entity, [](Appearance& next) {
+entity.emplace<Appearance>();
+entity.update<Appearance>([](Appearance& next) {
     next.theme = "dark";
 });
 
-destroy_entity(entity);
+entity.destroy();
 ```
 
 The edit receives a copy of the latest committed payload. Other fields retain their values, and the complete result goes through the same change detection as `set<T>()`. Emissions, sets and edits requested from an observer are queued until delivery of the current event finishes, preserving their order. Comparisons are against the value current when the operation is processed. These operations require an existing, copy-constructible shared payload so event snapshots are independent of mutable live data. Reacquire payload pointers after a changed value is committed, because replacement can invalidate them.
@@ -255,24 +257,24 @@ If an edit throws, its replacement is discarded. If an observer throws, the repl
 Iroha provides built-in `ChildOf` and `ParentOf` component types requiring the shared `Parent` and `Children` payloads respectively. An entity can have both components.
 
 ```cpp
-Entity parent = create_entity();
-Entity child = create_entity();
-create_payload<Name>(child, "child");
+Entity parent = Entity::create();
+Entity child = Entity::create();
+child.add(Name{"child"});
 
-set_parent(child, parent);
-observe<Name>(parent, [](const StateEvent<Name>& event) {
+child.set_parent(parent);
+parent.observe<Name>([](const StateEvent<Name>& event) {
     // event.emitter is child; event.receiver is parent.
     std::cout << event.data->current->value << '\n';
 });
 
-emit_state<Name>(child, Name{"new name"});
+child.emit_state(Name{"new name"});
 ```
 
-`set_parent` creates any missing hierarchy components and updates both sides of the relationship. `get<Parent>(child)->entity` is the optional parent identity, and `get<Children>(parent)->entities` contains the child identities. Reparenting removes the previous link, and cyclic relationships are rejected. Use `clear_parent(child)` to detach an entity.
+`set_parent` creates any missing hierarchy components and updates both sides of the relationship. `child.get<Parent>()->entity` is the optional parent identity, and `parent.get<Children>()->entities` contains the child identities. Reparenting removes the previous link, and cyclic relationships are rejected. Use `child.clear_parent()` to detach an entity.
 
-On emission, the first receiver is the emitter itself. After all local observers run, Iroha follows its `Parent` link when `propagate` is true (the default). Each subsequent receiver handles the same event snapshots before propagation continues to its own parent. Use `set_parent(child, parent, false)` to disable propagation along that link.
+On emission, the first receiver is the emitter itself. After all local observers run, Iroha follows its `Parent` link when `propagate` is true (the default). Each subsequent receiver handles the same event snapshots before propagation continues to its own parent. Use `child.set_parent(parent, false)` to disable propagation along that link.
 
-Destroying an entity detaches it from its parent and its children, which remain live entities. Hierarchy links belong to their entities because their payloads are shared. Manage link changes through `set_parent` and `clear_parent` so both payloads remain consistent.
+Destroying an entity detaches it from its parent and its children, which remain live entities. Hierarchy links belong to their entities because their payloads are shared. Manage link changes through `child.set_parent()` and `child.clear_parent()` so both payloads remain consistent.
 
 ## Factories
 
@@ -281,7 +283,7 @@ A `Factory<Args...>` provides a construction Behavior with a target Entity follo
 ```cpp
 const Factory<std::string> named{
     .build = [](Entity self, std::string name) {
-        create_payload<Name>(self, std::move(name));
+        self.add(Name{std::move(name)});
     }
 };
 
@@ -290,7 +292,33 @@ Entity object = named("Iroha");
 
 A Factory can also populate an existing live Entity via `named.apply(entity, "Iroha")`. That keeps its handle and leaves unrelated data alone; its construction Behavior determines how to configure or replace existing Payloads and Components. A Factory may create children and associate them using `set_parent`.
 
-When construction of a new entity fails, its attached tree is destroyed. Application to an existing Entity leaves responsibility for its changes with the construction Behavior. Destroy an owned tree explicitly using `destroy_tree(root)`; ordinary `destroy_entity` detaches its children.
+When construction of a new entity fails, its attached tree is destroyed. Application to an existing Entity leaves responsibility for its changes with the construction Behavior. Destroy an owned tree explicitly using `root.destroy_tree()`; ordinary `entity.destroy()` detaches its children.
+
+## Worlds
+
+`World` is a built-in Component marking an Entity as a world. It has no required Payloads. A World can participate in the same Parent/Children hierarchy as other entities, including as a child of another World.
+
+Associate an Entity with a World using `set_world(entity, world)` or `entity.set_world(world)`, independently of its hierarchy.
+
+```cpp
+Entity world = World::create({.time_scale = 60.0});
+Entity actor = Entity::create();
+actor.set_world(world);
+```
+
+`Component::world()` resolves the associated World Entity. `entity.world()` and `get_world(entity)` perform the same lookup. For example, within a component Behavior:
+
+```cpp
+[](const Component& self) {
+    timer(self.world(), std::chrono::minutes{10}, [] {
+        // Runs ten world minutes later.
+    });
+}
+```
+
+The helpers manage the shared WorldRef Payload internally. Setting a World does not validate or take ownership of its target, and setting it to `Entity::None` clears the association. Looking up a missing, stale or non-World reference returns `Entity::None`. An operation such as `timer()` that requires a valid clock will reject that null Entity. Destroying a World does not destroy unrelated entities that refer to it.
+
+`World::create()` uses the static `World::factory` to create a World and a WorldClock together. Its optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity adds missing components and configures its clock.
 
 ## WorldClock
 
@@ -300,11 +328,10 @@ When construction of a new entity fails, its attached tree is destroyed. Applica
 #include <chrono>
 using namespace std::chrono;
 
-Entity world = create_entity();
-create_component<WorldClock>(world);
-set_epoch(world, WorldTimestamp{sys_days{year{772} / March / 27} + hours{9}});
-
-set_time_scale(world, 60.0);
+Entity world = World::create({
+    .epoch = WorldTimestamp{sys_days{year{772} / March / 27} + hours{9}},
+    .time_scale = 60.0
+});
 advance_clock(world, seconds{1});
 
 // now(world) == minutes{1}
@@ -316,7 +343,7 @@ advance_clock(world, seconds{1});
 The scale can be any finite nonnegative number. Zero scale freezes time, and `set_paused(world, true)` temporarily freezes it while retaining the configured scale. Changes to either setting emit a `TimeScaleChanged` event containing the previous and new scale and pause status. An identical setting produces no event.
 
 ```cpp
-listen<TimeScaleChanged>(world, [](const Event<TimeScaleChanged>& event) {
+world.listen<TimeScaleChanged>([](const Event<TimeScaleChanged>& event) {
     double scale = event.data->paused ? 0.0 : event.data->scale;
     // Reflect the effective scale in a clock display.
 });
@@ -385,35 +412,42 @@ An initializer that throws also removes its component instance and newly constru
 
 ## API reference
 
+Entity methods are convenience APIs for the existing free functions, which remain available. The methods use the same storage, lifetime rules and dispatch system.
+
 | Operation | Meaning |
 |---|---|
-| `create_entity()` | Allocate a live entity handle |
-| `is_alive(entity)` | Check whether a handle identifies a live entity |
-| `destroy_entity(entity)` | Destroy an entity and its components and payloads |
+| `Entity::create()` | Allocate a live entity handle |
+| `entity.is_alive()` | Check whether a handle identifies a live entity |
+| `entity.destroy()` | Destroy an entity and its components and payloads |
 | `register_payload<T>()` | Register a payload type explicitly |
 | `is_payload_registered<T>()` | Check a type's registration |
-| `create_payload<T>(entity, args...)` | Create a standalone shared payload and return a reference |
-| `get<T>(entity, id)` | Look up a payload, returning a pointer or `nullptr`; omit the ID for shared data |
+| `entity.emplace<T>(args...)` | Create a standalone shared payload and return a reference |
+| `entity.add(payload)` | Add a shared Payload value to an Entity |
+| `entity.get<T>()` | Look up shared data, returning a pointer or `nullptr` |
+| `get<T>(entity, id)` | Look up data by explicit component ID |
 | `component.get<T>()` | Look up a payload owned by that component |
 | `component.shared<T>()` | Look up a shared payload on the component's entity |
+| `entity.world()`, `component.world()`, `get_world(entity)` | Resolve the associated World Entity or return `Entity::None` |
+| `set_world(entity, world)`, `entity.set_world(world)`, `component.set_world(world)` | Set or clear an Entity's World association |
 | `require_payload<T>(factory)` | Declare a payload requirement, with an optional construction factory |
 | `define(definition)` | Register a component type and its required payload types |
 | `find_component_definition<C>()` | Retrieve a registered definition, returning a pointer or `nullptr` |
 | `component_behaviors<C>()` | Retrieve the behavior contract and implementations of type `C` |
-| `create_component<C>(entity)` | Create the component and its required payloads |
-| `find_component<C>(entity)` | Look up an instance, returning a pointer or `nullptr` |
-| `destroy_component<C>(entity)` | Destroy the component and its owned payloads |
-| `set_parent(child, parent, propagate)` | Set or change the parent relationship; propagation defaults to true |
-| `clear_parent(child)` | Detach a child from its parent |
-| `destroy_tree(root)` | Destroy an entity and its descendant tree |
+| `entity.add<C>()` | Create the component and its required payloads |
+| `entity.component<C>()` | Look up an instance, returning a pointer or `nullptr` |
+| `entity.remove<C>()` | Destroy the component and its owned payloads |
+| `child.set_parent(parent, propagate)` | Set or change the parent relationship; propagation defaults to true |
+| `child.clear_parent()` | Detach a child from its parent |
+| `root.destroy_tree()` | Destroy an entity and its descendant tree |
 | `Factory<Args...>` | Construct an Entity; `apply(entity, args...)` populates an existing Entity |
-| `listen<T>(entity, behavior)` | Listen for general typed events and return an observer ID |
-| `observe<T>(entity, behavior)` | Listen for changes to a Payload of type `T` |
-| `unobserve(entity, id)` | Remove a registered observer |
-| `emit<T>(entity, data)` | Deliver a general typed event |
-| `emit_state<T>(entity, payload)` | Replace a shared Payload unconditionally and deliver its state change event |
-| `set<T>(entity, payload)` | Replace a shared payload if changed and notify matching observers |
-| `update<T>(entity, edit)` | Copy and edit the latest shared payload, then apply change-aware set semantics |
+| `World::create(init)` | Create a World and configure its WorldClock |
+| `entity.listen<T>(behavior)` | Listen for general typed events and return an observer ID |
+| `entity.observe<T>(behavior)` | Listen for changes to a Payload of type `T` |
+| `entity.unobserve(id)` | Remove a registered observer |
+| `entity.emit(data)` | Deliver a general typed event |
+| `entity.emit_state(payload)` | Replace a shared Payload unconditionally and deliver its state change event |
+| `entity.set(payload)` | Replace a shared payload if changed and notify matching observers |
+| `entity.update<T>(edit)` | Copy and edit the latest shared payload, then apply change-aware set semantics |
 | `advance_clock(entity, elapsed)` | Advance a WorldClock by elapsed wall time |
 | `now(entity)`, `timestamp(entity)` | Read elapsed world time or its optional epoch-based timestamp |
 | `set_time_scale(entity, scale)`, `set_paused(entity, paused)` | Control how wall time advances world time |

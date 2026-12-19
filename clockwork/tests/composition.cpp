@@ -361,27 +361,27 @@ void verify_node_ids() {
     }}}.create();
 
     check(find_node(root, "root") == root, "Root ID was not found");
-    check(find_node(root, "missing") == std::nullopt, "Missing ID was found");
+    check(find_node(root, "missing") == iroha::Entity::None, "Missing ID was found");
     for (auto id : {"row", "stack", "separator", "text", "icon", "toggle", "checkbox",
                     "progress", "slider", "text-input", "integer-input", "float-input",
                     "radio-group", "radio", "slot", "old-child", ""}) {
         auto node = find_node(root, id);
-        check(node && iroha::get<NodeId>(*node)->value == id, "Builder ID was not materialized");
+        check(node && iroha::get<NodeId>(node)->value == id, "Builder ID was not materialized");
     }
     const auto& children = iroha::get<iroha::Children>(root)->entities;
     check(!iroha::get<NodeId>(children[children.size() - 2])
         && !iroha::get<NodeId>(children.back()) && !find_node(root, "cleared"),
         "Nullable or cleared recipe ID created a payload");
 
-    auto first = find_node(root, "composable").value();
-    auto second = find_node(root, "second").value();
-    auto body = find_node(first, "body").value();
+    auto first = find_node(root, "composable");
+    auto second = find_node(root, "second");
+    auto body = find_node(first, "body");
     check(iroha::get<CompositeMount>(first) && iroha::get<CompositeMount>(second)
         && iroha::get<iroha::Parent>(first)->entity == root
         && iroha::get<iroha::Parent>(body)->entity == first,
         "Composite ID identified the wrong entity in the hierarchy");
-    auto first_deep = find_node(first, "deep").value();
-    auto second_deep = find_node(second, "deep").value();
+    auto first_deep = find_node(first, "deep");
+    auto second_deep = find_node(second, "deep");
     check(first_deep != second_deep && find_node(root, "deep") == first_deep,
           "Repeated Composite IDs were not scoped by subtree or tree order");
 
@@ -394,8 +394,8 @@ void verify_node_ids() {
     check(!find_node(second, "deep") && find_node(second, "renamed") == second_deep,
           "Lookup did not reflect the current NodeId payload");
 
-    auto slot = find_node(root, "slot").value();
-    auto old_child = find_node(slot, "old-child").value();
+    auto slot = find_node(root, "slot");
+    auto old_child = find_node(slot, "old-child");
     iroha::get<Slot>(slot)->set_child(Text{.node_id = "new-child"});
     check(!iroha::is_alive(old_child) && !find_node(root, "old-child") && find_node(slot, "new-child"),
           "Lookup retained a replaced Slot child");

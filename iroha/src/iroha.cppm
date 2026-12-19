@@ -4,6 +4,7 @@ module;
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstdint>
 #include <deque>
@@ -26,11 +27,82 @@ export module iroha;
 
 export namespace iroha {
 
-using Entity = std::uint32_t;
-using ComponentId = std::uint64_t;
+class Component;
+template <typename Signature> class Behavior;
+template <typename T> struct Event;
+template <typename T> struct PayloadChanged;
+template <typename T> using StateEvent = Event<PayloadChanged<T>>;
+using ObserverId = std::uint64_t;
 
-template <typename Signature>
-class Behavior;
+class Entity {
+public:
+    constexpr Entity() = default;
+    constexpr explicit Entity(std::uint32_t value) : value_(value) {}
+
+    [[nodiscard]] constexpr std::uint32_t value() const { return value_; }
+    constexpr explicit operator bool() const { return value_ != 0; }
+    constexpr auto operator<=>(const Entity&) const = default;
+
+    static const Entity None;
+    [[nodiscard]] static Entity create();
+    [[nodiscard]] bool is_alive() const;
+    bool destroy() const;
+    bool destroy_tree() const;
+
+    template <typename T, typename... Args>
+    T& emplace(Args&&... args) const;
+
+    template <typename T>
+    T* get() const;
+
+    template <typename C>
+    const Component& add() const;
+
+    template <typename C>
+    const Component* component() const;
+
+    template <typename C>
+    bool remove() const;
+
+    void set_parent(Entity parent, bool propagate = true) const;
+    void clear_parent() const;
+
+    template <typename T>
+    ObserverId listen(Behavior<void(const Event<T>&)> observer) const;
+
+    template <typename T>
+    ObserverId observe(Behavior<void(const StateEvent<T>&)> observer) const;
+
+    bool unobserve(ObserverId id) const;
+
+    template <typename T>
+    void emit(T data) const;
+
+    template <typename T>
+        requires std::copy_constructible<T>
+    void emit_state(T payload) const;
+
+    template <typename T>
+        requires std::copy_constructible<T>
+    void set(const T& payload) const;
+
+    template <typename T, typename Edit>
+        requires std::copy_constructible<T> && std::invocable<Edit&, T&>
+    void update(Edit edit) const;
+
+    template <typename T>
+    std::remove_cvref_t<T>& add(T&& payload) const;
+
+    void set_world(Entity world) const;
+    [[nodiscard]] Entity world() const;
+
+private:
+    std::uint32_t value_ = 0;
+};
+
+inline constexpr Entity Entity::None{};
+
+using ComponentId = std::uint64_t;
 
 template <typename R, typename... Args>
 class Behavior<R(Args...)> {
@@ -66,6 +138,9 @@ public:
 
     template <typename T>
     T* shared() const;
+
+    [[nodiscard]] Entity world() const;
+    void set_world(Entity world) const;
 
 private:
     Entity entity_;
@@ -123,6 +198,11 @@ struct Children {
 struct ChildOf {};
 struct ParentOf {};
 
+struct WorldRef {
+    Entity entity = Entity::None;
+    bool operator==(const WorldRef&) const = default;
+};
+
 template <typename T>
 struct Event {
     Entity emitter;
@@ -135,11 +215,6 @@ struct PayloadChanged {
     std::shared_ptr<const T> previous;
     std::shared_ptr<const T> current;
 };
-
-template <typename T>
-using StateEvent = Event<PayloadChanged<T>>;
-
-using ObserverId = std::uint64_t;
 
 struct Observers {
     using Handler = Behavior<void(Entity, Entity, const std::shared_ptr<const void>&)>;
@@ -180,6 +255,20 @@ struct WorldClockState {
     std::optional<WorldTimestamp> epoch;
 };
 
+struct WorldInit {
+    std::optional<WorldTimestamp> epoch;
+    double time_scale = 1.0;
+    bool paused = false;
+};
+
+template <typename... Args>
+struct Factory;
+
+struct World {
+    static const Factory<WorldInit> factory;
+    [[nodiscard]] static Entity create(WorldInit init = {});
+};
+
 struct WorldClock {
     Behavior<WorldTime(const Component&)> now;
     Behavior<std::optional<WorldTimestamp>(const Component&)> timestamp;
@@ -193,15 +282,24 @@ struct WorldClock {
 
 }
 
+export namespace std {
+template <>
+struct hash<iroha::Entity> {
+    constexpr size_t operator()(iroha::Entity entity) const noexcept {
+        return entity.value();
+    }
+};
+}
+
 namespace iroha::detail {
 
 constexpr unsigned index_bits = 20;
-constexpr Entity index_mask = (Entity{1} << index_bits) - 1;
-constexpr Entity max_generation = std::numeric_limits<Entity>::max() >> index_bits;
+constexpr std::uint32_t index_mask = (std::uint32_t{1} << index_bits) - 1;
+constexpr std::uint32_t max_generation = std::numeric_limits<std::uint32_t>::max() >> index_bits;
 
 struct Slot {
-    Entity generation = 1;
-    Entity next_free = 0;
+    std::uint32_t generation = 1;
+    std::uint32_t next_free = 0;
     bool live = false;
 };
 
@@ -209,7 +307,7 @@ class EntityHandles {
 public:
     Entity allocate() {
         std::lock_guard lock(mutex_);
-        Entity index;
+        std::uint32_t index;
         if (free_) {
             index = free_;
             free_ = slots_[index].next_free;
@@ -217,12 +315,12 @@ public:
             if (slots_.size() > index_mask) {
                 throw std::overflow_error("Entity handles exhausted");
             }
-            index = static_cast<Entity>(slots_.size());
+            index = static_cast<std::uint32_t>(slots_.size());
             slots_.emplace_back();
         }
         Slot& slot = slots_[index];
         slot.live = true;
-        return (slot.generation << index_bits) | index;
+        return Entity{(slot.generation << index_bits) | index};
     }
 
     bool alive(Entity entity) {
@@ -235,7 +333,7 @@ public:
         if (!alive_locked(entity)) {
             return;
         }
-        Entity index = entity & index_mask;
+        auto index = entity.value() & index_mask;
         Slot& slot = slots_[index];
         slot.live = false;
         // Retire the slot permanently when its generation is exhausted.
@@ -248,14 +346,14 @@ public:
 
 private:
     bool alive_locked(Entity entity) const {
-        Entity index = entity & index_mask;
+        auto index = entity.value() & index_mask;
         return index != 0 && index < slots_.size() && slots_[index].live
-            && slots_[index].generation == (entity >> index_bits);
+            && slots_[index].generation == (entity.value() >> index_bits);
     }
 
     std::mutex mutex_;
     std::vector<Slot> slots_{1};
-    Entity free_ = 0;
+    std::uint32_t free_ = 0;
 };
 
 EntityHandles handles;
@@ -605,6 +703,11 @@ T& create_payload(Entity entity, Args&&... args) {
 }
 
 template <typename T>
+std::remove_cvref_t<T>& Entity::add(T&& payload) const {
+    return iroha::create_payload<std::remove_cvref_t<T>>(*this, std::forward<T>(payload));
+}
+
+template <typename T>
 void register_payload() {
     detail::register_payload(typeid(T));
 }
@@ -666,6 +769,36 @@ const Component* find_component(Entity entity) {
 template <typename Contract>
 bool destroy_component(Entity entity) {
     return detail::destroy_component(entity, typeid(Contract));
+}
+
+Entity get_world(Entity entity) {
+    const auto* reference = get<WorldRef>(entity);
+    return reference && find_component<World>(reference->entity) ? reference->entity : Entity::None;
+}
+
+void set_world(Entity entity, Entity world) {
+    detail::require_alive(entity);
+    if (auto* reference = get<WorldRef>(entity)) {
+        reference->entity = world;
+    } else if (world) {
+        create_payload<WorldRef>(entity, world);
+    }
+}
+
+Entity Entity::world() const {
+    return iroha::get_world(*this);
+}
+
+void Entity::set_world(Entity world) const {
+    iroha::set_world(*this, world);
+}
+
+Entity Component::world() const {
+    return entity_.world();
+}
+
+void Component::set_world(Entity world) const {
+    entity_.set_world(world);
 }
 
 void set_parent(Entity child, Entity parent, bool propagate = true) {
@@ -850,6 +983,96 @@ void update(Entity entity, Edit edit) {
 
 }
 
+export namespace iroha {
+
+Entity Entity::create() {
+    return iroha::create_entity();
+}
+
+bool Entity::is_alive() const {
+    return iroha::is_alive(*this);
+}
+
+bool Entity::destroy() const {
+    return iroha::destroy_entity(*this);
+}
+
+bool Entity::destroy_tree() const {
+    return iroha::destroy_tree(*this);
+}
+
+template <typename T, typename... Args>
+T& Entity::emplace(Args&&... args) const {
+    return iroha::create_payload<T>(*this, std::forward<Args>(args)...);
+}
+
+template <typename T>
+T* Entity::get() const {
+    return iroha::get<T>(*this);
+}
+
+template <typename C>
+const Component& Entity::add() const {
+    return iroha::create_component<C>(*this);
+}
+
+template <typename C>
+const Component* Entity::component() const {
+    return iroha::find_component<C>(*this);
+}
+
+template <typename C>
+bool Entity::remove() const {
+    return iroha::destroy_component<C>(*this);
+}
+
+void Entity::set_parent(Entity parent, bool propagate) const {
+    iroha::set_parent(*this, parent, propagate);
+}
+
+void Entity::clear_parent() const {
+    iroha::clear_parent(*this);
+}
+
+template <typename T>
+ObserverId Entity::listen(Behavior<void(const Event<T>&)> observer) const {
+    return iroha::listen<T>(*this, std::move(observer));
+}
+
+template <typename T>
+ObserverId Entity::observe(Behavior<void(const StateEvent<T>&)> observer) const {
+    return iroha::observe<T>(*this, std::move(observer));
+}
+
+bool Entity::unobserve(ObserverId id) const {
+    return iroha::unobserve(*this, id);
+}
+
+template <typename T>
+void Entity::emit(T data) const {
+    iroha::emit<T>(*this, std::move(data));
+}
+
+template <typename T>
+    requires std::copy_constructible<T>
+void Entity::emit_state(T payload) const {
+    iroha::emit_state<T>(*this, std::move(payload));
+}
+
+template <typename T>
+    requires std::copy_constructible<T>
+void Entity::set(const T& payload) const {
+    iroha::set<T>(*this, payload);
+}
+
+template <typename T, typename Edit>
+    requires std::copy_constructible<T> && std::invocable<Edit&, T&>
+void Entity::update(Edit edit) const {
+    iroha::update<T>(*this, std::move(edit));
+}
+
+}
+
 namespace iroha::detail {
 
 struct ClockTicker {
@@ -865,7 +1088,7 @@ struct ClockDeadline {
 };
 
 struct ClockSchedule {
-    Entity owner = 0;
+    Entity owner = Entity::None;
     std::vector<ClockDeadline> deadlines;
     std::vector<ObserverId> subscriptions;
     std::deque<WorldTime> pending_advances;
@@ -889,6 +1112,15 @@ const Component& world_clock(Entity entity) {
     if (!clock) throw std::invalid_argument("Entity has no WorldClock");
     return *clock;
 }
+
+const Component& world_clock(const Component& component) {
+    return world_clock(component.entity());
+}
+
+template <typename T>
+concept ClockSource = requires(const T& clock) {
+    { world_clock(clock) } -> std::same_as<const Component&>;
+};
 
 WorldTime ticker_deadline(const ClockTicker& ticker) {
     return WorldTime{std::fma(ticker.occurrence, ticker.resolution.count(), ticker.offset.count())};
@@ -1023,8 +1255,18 @@ void advance_world_clock(const Component& self, WorldTime wall_elapsed) {
     });
 }
 
-void change_clock_speed(const Component& self, double scale, bool paused) {
+void validate_time_scale(double scale) {
     if (!std::isfinite(scale) || scale < 0) throw std::invalid_argument("Invalid world time scale");
+}
+
+void validate_epoch(std::optional<WorldTimestamp> epoch) {
+    if (epoch && !std::isfinite(epoch->time_since_epoch().count())) {
+        throw std::invalid_argument("Invalid WorldClock epoch");
+    }
+}
+
+void change_clock_speed(const Component& self, double scale, bool paused) {
+    validate_time_scale(scale);
     auto& state = *self.get<WorldClockState>();
     if (state.time_scale == scale && state.paused == paused) return;
     TimeScaleChanged event{state.time_scale, scale, state.paused, paused};
@@ -1037,83 +1279,98 @@ void change_clock_speed(const Component& self, double scale, bool paused) {
 
 export namespace iroha {
 
-WorldTime now(Entity clock) {
+WorldTime now(detail::ClockSource auto const& clock) {
     return component_behaviors<WorldClock>().now(detail::world_clock(clock));
 }
 
-std::optional<WorldTimestamp> timestamp(Entity clock) {
+std::optional<WorldTimestamp> timestamp(detail::ClockSource auto const& clock) {
     return component_behaviors<WorldClock>().timestamp(detail::world_clock(clock));
 }
 
-void advance_clock(Entity clock, WorldTime wall_elapsed) {
+void advance_clock(detail::ClockSource auto const& clock, WorldTime wall_elapsed) {
     component_behaviors<WorldClock>().advance(detail::world_clock(clock), wall_elapsed);
 }
 
-void set_time_scale(Entity clock, double scale) {
+void set_time_scale(detail::ClockSource auto const& clock, double scale) {
     component_behaviors<WorldClock>().set_time_scale(detail::world_clock(clock), scale);
 }
 
-void set_paused(Entity clock, bool paused) {
+void set_paused(detail::ClockSource auto const& clock, bool paused) {
     component_behaviors<WorldClock>().set_paused(detail::world_clock(clock), paused);
 }
 
-void set_epoch(Entity clock, std::optional<WorldTimestamp> epoch) {
+void set_epoch(detail::ClockSource auto const& clock, std::optional<WorldTimestamp> epoch) {
     component_behaviors<WorldClock>().set_epoch(detail::world_clock(clock), epoch);
 }
 
-TickerId create_ticker(Entity clock, WorldTime resolution, WorldTime offset = {}) {
+TickerId create_ticker(detail::ClockSource auto const& clock, WorldTime resolution, WorldTime offset = {}) {
     return component_behaviors<WorldClock>().create_ticker(detail::world_clock(clock), resolution, offset);
 }
 
-TickerId ticker(Entity clock, WorldTime resolution, WorldTime offset,
+TickerId ticker(detail::ClockSource auto const& clock, WorldTime resolution, WorldTime offset,
                 Behavior<void(const Event<Tick>&)> handler) {
     if (!handler) throw std::invalid_argument("Ticker needs a Behavior");
-    auto id = create_ticker(clock, resolution, offset);
-    auto& schedule = *detail::world_clock(clock).get<detail::ClockSchedule>();
-    auto observer = listen<Tick>(clock, [clock, id, handler = std::move(handler)](const Event<Tick>& event) {
-        if (event.emitter == clock && event.data->id == id) handler(event);
+    const auto& instance = detail::world_clock(clock);
+    const auto entity = instance.entity();
+    auto id = component_behaviors<WorldClock>().create_ticker(instance, resolution, offset);
+    auto& schedule = *instance.template get<detail::ClockSchedule>();
+    auto observer = listen<Tick>(entity, [entity, id, handler = std::move(handler)](const Event<Tick>& event) {
+        if (event.emitter == entity && event.data->id == id) handler(event);
     });
     try {
         schedule.subscriptions.push_back(observer);
     } catch (...) {
-        unobserve(clock, observer);
+        unobserve(entity, observer);
         throw;
     }
     return id;
 }
 
-TickerId ticker(Entity clock, WorldTime resolution, Behavior<void(const Event<Tick>&)> handler) {
+TickerId ticker(detail::ClockSource auto const& clock, WorldTime resolution, Behavior<void(const Event<Tick>&)> handler) {
     return ticker(clock, resolution, WorldTime::zero(), std::move(handler));
 }
 
-void alarm(Entity clock, WorldTime deadline, AlarmBehavior handler) {
+void alarm(detail::ClockSource auto const& clock, WorldTime deadline, AlarmBehavior handler) {
     component_behaviors<WorldClock>().alarm(detail::world_clock(clock), deadline, std::move(handler));
 }
 
-void alarm(Entity clock, WorldTimestamp deadline, AlarmBehavior handler) {
-    auto epoch = detail::world_clock(clock).get<WorldClockState>()->epoch;
+void alarm(detail::ClockSource auto const& clock, WorldTimestamp deadline, AlarmBehavior handler) {
+    auto epoch = detail::world_clock(clock).template get<WorldClockState>()->epoch;
     if (!epoch) throw std::logic_error("WorldClock has no epoch");
     alarm(clock, deadline - *epoch, std::move(handler));
 }
 
-void timer(Entity clock, WorldTime delay, AlarmBehavior handler) {
+void timer(detail::ClockSource auto const& clock, WorldTime delay, AlarmBehavior handler) {
     if (!detail::valid_time(delay)) throw std::invalid_argument("Invalid timer delay");
     alarm(clock, now(clock) + delay, std::move(handler));
 }
 
-void alarm(Entity clock, WorldTime deadline, Behavior<void()> handler) {
+void alarm(detail::ClockSource auto const& clock, WorldTime deadline, Behavior<void()> handler) {
     if (!handler) throw std::invalid_argument("Alarm needs a Behavior");
     alarm(clock, deadline, [handler = std::move(handler)](WorldTime) { handler(); });
 }
 
-void alarm(Entity clock, WorldTimestamp deadline, Behavior<void()> handler) {
+void alarm(detail::ClockSource auto const& clock, WorldTimestamp deadline, Behavior<void()> handler) {
     if (!handler) throw std::invalid_argument("Alarm needs a Behavior");
     alarm(clock, deadline, [handler = std::move(handler)](WorldTime) { handler(); });
 }
 
-void timer(Entity clock, WorldTime delay, Behavior<void()> handler) {
+void timer(detail::ClockSource auto const& clock, WorldTime delay, Behavior<void()> handler) {
     if (!detail::valid_time(delay)) throw std::invalid_argument("Invalid timer delay");
     alarm(clock, now(clock) + delay, std::move(handler));
+}
+
+const Factory<WorldInit> World::factory{.build = [](Entity entity, WorldInit init) {
+    detail::validate_epoch(init.epoch);
+    detail::validate_time_scale(init.time_scale);
+    if (!find_component<World>(entity)) create_component<World>(entity);
+    if (!find_component<WorldClock>(entity)) create_component<WorldClock>(entity);
+    set_epoch(entity, init.epoch);
+    detail::change_clock_speed(detail::world_clock(entity), init.time_scale, init.paused);
+}};
+
+Entity World::create(WorldInit init) {
+    return factory(std::move(init));
 }
 
 }
@@ -1124,6 +1381,8 @@ const bool builtins_registered = [] {
     define(ComponentDefinition<ChildOf>{.shared = {require_payload<Parent>()}});
     define(ComponentDefinition<ParentOf>{.shared = {require_payload<Children>()}});
     define(ComponentDefinition<Observable>{.shared = {require_payload<Observers>()}});
+    define(ComponentDefinition<World>{});
+    iroha::register_payload<WorldRef>();
     define(ComponentDefinition<WorldClock>{
         .behaviors = {
             .now = [](const Component& self) { return self.get<WorldClockState>()->elapsed; },
@@ -1144,9 +1403,7 @@ const bool builtins_registered = [] {
                 change_clock_speed(self, self.get<WorldClockState>()->time_scale, paused);
             },
             .set_epoch = [](const Component& self, std::optional<WorldTimestamp> epoch) {
-                if (epoch && !std::isfinite(epoch->time_since_epoch().count())) {
-                    throw std::invalid_argument("Invalid WorldClock epoch");
-                }
+                validate_epoch(epoch);
                 self.get<WorldClockState>()->epoch = epoch;
             },
             .create_ticker = create_clock_ticker,

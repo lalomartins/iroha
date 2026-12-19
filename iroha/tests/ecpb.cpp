@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 import iroha;
@@ -140,6 +141,57 @@ void component_lifetimes() {
     destroy_entity(other);
 }
 
+void entity_methods() {
+    const auto entity = Entity::create();
+    check(entity.is_alive(), "Entity creation failed");
+    auto& shared = entity.add(Shared{"initial"});
+    auto& first = entity.add<First>();
+    check(entity.get<Shared>() == &shared && first.shared<Shared>() == &shared,
+        "Entity add/get did not use shared storage");
+    check(entity.component<First>() == &first && !entity.component<Second>(),
+        "Entity component lookup failed");
+    check(!entity.get<Owned>(), "Entity get exposed owned data");
+    expect_throw<std::logic_error>([&] { entity.add<First>(); });
+    auto& constructed = entity.emplace<Owned>(10);
+    check(entity.get<Owned>() == &constructed && constructed.value == 10,
+        "Entity emplace failed for immovable payload");
+    check(entity.remove<First>() && !entity.remove<First>() && !entity.component<First>(),
+        "Entity component removal failed");
+    check(entity.get<Shared>() == &shared && entity.get<Owned>() == &constructed,
+        "Removing component destroyed shared data");
+
+    auto child = Entity::create();
+    child.add(1);
+    child.set_parent(entity);
+    int changes = 0;
+    const auto observer = entity.observe<int>([&](const StateEvent<int>& event) {
+        check(event.emitter == child && event.receiver == entity, "Entity observer routing failed");
+        ++changes;
+    });
+    child.set(2);
+    child.set(2);
+    child.update<int>([](int& value) { ++value; });
+    child.emit_state(3);
+    check(changes == 3 && *child.get<int>() == 3, "Entity state methods failed");
+    check(entity.unobserve(observer), "Entity unobserve failed");
+    int events = 0;
+    entity.listen<std::string>([&](const Event<std::string>& event) {
+        check(*event.data == "hello", "Entity event data lost");
+        ++events;
+    });
+    child.emit(std::string{"hello"});
+    child.clear_parent();
+    child.emit(std::string{"hello"});
+    check(events == 1, "Entity hierarchy or event methods failed");
+    child.set_parent(entity);
+    check(entity.destroy_tree() && !child.is_alive(), "Entity tree destruction failed");
+    check(!entity.is_alive() && !entity.destroy() && !entity.get<Shared>(),
+        "Entity methods accepted stale handle");
+    expect_throw<std::invalid_argument>([&] { entity.add<Empty>(); });
+    expect_throw<std::invalid_argument>([&] { entity.add(1); });
+    auto standalone = Entity::create();
+    check(standalone.destroy() && !standalone.is_alive(), "Entity destruction failed");
+}
 void failed_creation() {
     define(ComponentDefinition<Failing>{
         .shared = {
@@ -202,6 +254,9 @@ void payload_requirements() {
 
 void handles() {
     static_assert(sizeof(Entity) == 4);
+    static_assert(Entity::None.value() == 0);
+    check(Entity{} == Entity::None && !Entity::None && !is_alive(Entity::None)
+        && !destroy_entity(Entity::None), "Null Entity was treated as a live handle");
     Entity previous = create_entity();
     check(is_alive(previous), "Empty entity is not alive");
     destroy_entity(previous);
@@ -237,6 +292,8 @@ void handles() {
     std::sort(allocated.begin(), allocated.end());
     check(std::adjacent_find(allocated.begin(), allocated.end()) == allocated.end(),
         "Concurrent allocation produced duplicate handles");
+    check(std::unordered_set<Entity>(allocated.begin(), allocated.end()).size() == allocated.size(),
+        "Entity hashing lost distinct handles");
     for (auto entity : allocated) {
         check(destroy_entity(entity), "Concurrent allocation produced invalid handle");
     }
@@ -765,11 +822,102 @@ void independent_world_clocks() {
     destroy_tree(first);
 }
 
+struct WorldActor {
+    Behavior<void(const Component&)> schedule;
+};
+
+struct ActorState {
+    int alarms = 0;
+};
+
+void worlds() {
+    using namespace std::chrono;
+    define(ComponentDefinition<WorldActor>{
+        .behaviors = {[](const Component& self) {
+            timer(self.world(), minutes{10}, [entity = self.entity()] {
+                ++get<ActorState>(entity)->alarms;
+            });
+        }},
+        .shared = {require_payload<ActorState>()}
+    });
+
+    auto epoch = WorldTimestamp{sys_days{year{772} / March / 27}};
+    auto parent = World::create();
+    auto world = World::create({.epoch = epoch, .time_scale = 2.0, .paused = true});
+    auto* world_component = find_component<World>(world);
+    auto* clock_component = find_component<WorldClock>(world);
+    check(world_component && !world_component->id() && clock_component,
+        "World::create did not create the World and its clock");
+    check(timestamp(*world_component) == epoch && now(*world_component) == WorldTime::zero()
+        && clock_component->get<WorldClockState>()->time_scale == 2.0
+        && clock_component->get<WorldClockState>()->paused, "World::create did not configure clock state");
+
+    set_parent(world, parent);
+    check(get<Parent>(world)->entity == parent, "World could not have another World as parent");
+    Entity ordinary = create_entity();
+    set_parent(world, ordinary);
+    check(get<Parent>(world)->entity == ordinary, "World parent was unexpectedly restricted");
+    set_parent(world, parent);
+    destroy_entity(ordinary);
+
+    Entity actor = create_entity();
+    auto& state = actor.add(ActorState{});
+    check(&state == get<ActorState>(actor), "Entity::add did not create a shared payload");
+    expect_throw<std::logic_error>([&] { actor.add(ActorState{}); });
+    expect_throw<std::invalid_argument>([] { Entity::None.add(ActorState{}); });
+    auto& actor_component = create_component<WorldActor>(actor);
+    check(actor_component.world() == Entity::None && actor.world() == Entity::None,
+        "Missing WorldRef did not resolve to the null Entity");
+    expect_throw<std::invalid_argument>([&] { timer(actor_component.world(), minutes{1}, [] {}); });
+    set_world(actor, world);
+    check(actor_component.world() == world && actor.world() == world && get_world(actor) == world,
+        "World lookup helpers did not resolve the same Entity");
+    component_behaviors<WorldActor>().schedule(actor_component);
+    int world_ticks = 0;
+    ticker(actor_component.world(), minutes{5}, [&](const Event<Tick>&) { ++world_ticks; });
+    advance_clock(*world_component, minutes{5});
+    check(now(world) == WorldTime::zero() && get<ActorState>(actor)->alarms == 0,
+        "Factory's paused clock advanced");
+    set_paused(actor_component.world(), false);
+    advance_clock(actor_component.world(), minutes{5});
+    check(now(world) == minutes{10} && get<ActorState>(actor)->alarms == 1 && world_ticks == 2
+        && now(parent) == WorldTime::zero(), "Component alarm did not use its referenced World clock");
+
+    Entity unrelated = create_entity();
+    actor_component.set_world(unrelated);
+    check(get<WorldRef>(actor)->entity == unrelated && actor_component.world() == Entity::None,
+        "World link rejected an ordinary entity or resolved it as a World");
+    destroy_entity(unrelated);
+    check(actor_component.world() == Entity::None, "Stale World link did not resolve to null");
+    actor.set_world(world);
+    check(actor_component.world() == world, "Entity setter did not update its World");
+    actor.set_world(Entity::None);
+    check(actor.world() == Entity::None, "Null World did not clear association");
+    actor_component.set_world(world);
+    destroy_entity(world);
+    check(actor_component.world() == Entity::None, "Destroyed World link did not resolve to null");
+    expect_throw<std::invalid_argument>([&] { timer(actor_component.world(), minutes{1}, [] {}); });
+    check(is_alive(actor) && is_alive(parent), "Destroying a World destroyed linked or parent entities");
+    destroy_entity(actor);
+    destroy_entity(parent);
+
+    Entity existing = create_entity();
+    create_payload<Standalone>(existing);
+    expect_throw<std::invalid_argument>([&] { World::factory.apply(existing, {.time_scale = -1}); });
+    check(!find_component<World>(existing) && !find_component<WorldClock>(existing),
+        "Invalid World configuration partially populated existing entity");
+    check(World::factory.apply(existing, {.time_scale = 3}) == existing && get<Standalone>(existing)
+        && find_component<World>(existing) && find_component<WorldClock>(existing),
+        "World factory application lost existing identity or payload");
+    destroy_entity(existing);
+}
+
 }
 
 int main() {
     try {
         component_lifetimes();
+        entity_methods();
         failed_creation();
         payload_requirements();
         component_initializers();
@@ -783,6 +931,7 @@ int main() {
         world_clock_alarms_and_ordering();
         world_clock_lifecycle();
         independent_world_clocks();
+        worlds();
         handles();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {

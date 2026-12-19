@@ -29,7 +29,7 @@ private:
     QVBoxLayout* layout_;
     std::function<void()> refresh_;
     std::shared_ptr<void> lifetime_;
-    iroha::Entity root_ = 0;
+    iroha::Entity root_ = iroha::Entity::None;
     iroha::ObserverId observer_ = 0;
     bool owns_root_ = false;
 };

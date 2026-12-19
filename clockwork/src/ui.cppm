@@ -565,7 +565,7 @@ struct Button : detail::RequiredComponent {
     std::function<void()> on_click;
     bool enabled = true;
     ComponentSubscriptions<Button> subscriptions;
-    iroha::Entity entity = 0;
+    iroha::Entity entity = iroha::Entity::None;
 
     void activate() const {
         if (entity) {
@@ -585,7 +585,7 @@ struct IconButton : detail::RequiredComponent {
     std::function<void()> on_click;
     bool enabled = true;
     ComponentSubscriptions<IconButton> subscriptions;
-    iroha::Entity entity = 0;
+    iroha::Entity entity = iroha::Entity::None;
 
     void activate() const {
         if (entity) {
@@ -755,7 +755,7 @@ private:
     static void populate(iroha::Entity entity, const std::any& recipe, const std::any& source);
 
     std::any recipe_;
-    iroha::Entity entity_ = 0;
+    iroha::Entity entity_ = iroha::Entity::None;
     void (*populate_)(iroha::Entity, const std::any&, const std::any&) = nullptr;
     Node (*fallback_)(const Node&) = nullptr;
     RadioGroupView (*radio_group_)(const Node&) = nullptr;
@@ -838,7 +838,7 @@ public:
 
 private:
     mutable std::shared_ptr<Component> child_;
-    iroha::Entity parent_ = 0;
+    iroha::Entity parent_ = iroha::Entity::None;
 };
 
 }
@@ -847,7 +847,7 @@ struct Slot : detail::RequiredComponent {
     std::optional<std::string> node_id;
     detail::SlotChild child;
     ComponentSubscriptions<Slot> subscriptions;
-    iroha::Entity entity = 0;
+    iroha::Entity entity = iroha::Entity::None;
 
     [[nodiscard]] bool empty() const { return !child(); }
     void clear() {
@@ -931,7 +931,7 @@ private:
 
 struct CompositeMount {
     Component root;
-    iroha::Entity entity = 0;
+    iroha::Entity entity = iroha::Entity::None;
     std::function<void()> on_change;
     std::shared_ptr<void> source;
     Subscription subscription;
@@ -1024,7 +1024,7 @@ inline Node Node::from_entity(iroha::Entity entity) {
     return *node;
 }
 
-[[nodiscard]] inline std::optional<iroha::Entity> find_node(iroha::Entity root, std::string_view node_id) {
+[[nodiscard]] inline iroha::Entity find_node(iroha::Entity root, std::string_view node_id) {
     std::vector<iroha::Entity> pending{root};
     while (!pending.empty()) {
         auto entity = pending.back();
@@ -1036,7 +1036,7 @@ inline Node Node::from_entity(iroha::Entity entity) {
             pending.insert(pending.end(), children->entities.rbegin(), children->entities.rend());
         }
     }
-    return std::nullopt;
+    return iroha::Entity::None;
 }
 
 inline Node Node::realize(iroha::Entity parent, const std::any& source) const {

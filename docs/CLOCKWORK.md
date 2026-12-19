@@ -39,13 +39,13 @@ auto root = Node{Column{.node_id = "panel", .children = {
 }}}.create();
 
 if (auto button = find_node(root, "confirm")) {
-    iroha::listen<Clicked>(*button, [](const iroha::Event<Clicked>& event) {
+    iroha::listen<Clicked>(button, [](const iroha::Event<Clicked>& event) {
         // Handle the click from event.emitter.
     });
 }
 ```
 
-`find_node(root, id)` returns an optional Entity. It searches the root itself and its descendants in depth-first tree order. Duplicate IDs are allowed; lookup returns the first match in the chosen subtree, so repeated Composites can reuse internal IDs.
+`find_node(root, id)` returns an Entity or `iroha::Entity::None` when no match exists. It searches the root itself and its descendants in depth-first tree order. Duplicate IDs are allowed; lookup returns the first match in the chosen subtree, so repeated Composites can reuse internal IDs.
 
 A Composite can declare its own `node_id`, or an individual use can override it with `MyComposite().with_id("instance")`. The ID belongs to the Composite Entity itself, and its visual root can have a separate ID. `with_id(std::nullopt)` removes a recipe's assigned ID.
 

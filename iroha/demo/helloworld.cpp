@@ -43,20 +43,20 @@ int main() {
     define(ComponentDefinition<Renamer>{
         .behaviors = {
             .rename = [](const Component& self, const std::string& name) {
-                set<Name>(self.entity(), Name{name});
+                self.entity().set(Name{name});
             }
         },
         .shared = {require_payload<Name>()}
     });
 
-    Entity entity = create_entity();
-    create_payload<Name>(entity, "world");
+    Entity entity = Entity::create();
+    entity.add(Name{"world"});
 
-    create_component<Greeter>(entity);
-    const auto& renamer = create_component<Renamer>(entity);
+    entity.add<Greeter>();
+    const auto& renamer = entity.add<Renamer>();
 
-    observe<Name>(entity, [](const StateEvent<Name>& event) {
-        if (const auto* greeter = find_component<Greeter>(event.receiver)) {
+    entity.observe<Name>([](const StateEvent<Name>& event) {
+        if (const auto* greeter = event.receiver.component<Greeter>()) {
             component_behaviors<Greeter>().greet(*greeter);
         }
     });
@@ -65,8 +65,8 @@ int main() {
     component_behaviors<Renamer>().rename(renamer, "Iroha"); // Unchanged; no greeting.
 
     // Recreating the Greeter resets its owned count and keeps the shared name.
-    destroy_component<Greeter>(entity);
-    create_component<Greeter>(entity);
+    entity.remove<Greeter>();
+    entity.add<Greeter>();
 
-    destroy_entity(entity);
+    entity.destroy();
 }
