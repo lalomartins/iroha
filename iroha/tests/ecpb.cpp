@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <chrono>
+#include <limits>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -579,6 +581,190 @@ void factories() {
     check(!is_alive(failed_root) && !is_alive(failed_child), "Failed factory leaked its tree");
 }
 
+void world_clock_time_and_tickers() {
+    using namespace std::chrono;
+    Entity clock = create_entity();
+    auto& component = create_component<WorldClock>(clock);
+    check(component.get<WorldClockState>() && now(clock) == WorldTime::zero()
+        && !timestamp(clock), "WorldClock did not start at zero");
+    const auto epoch = sys_days{year{772} / March / 27} + hours{9};
+    set_epoch(clock, WorldTimestamp{epoch});
+    check(timestamp(clock) == WorldTimestamp{epoch}, "WorldClock epoch incorrect");
+
+    int minutes_seen = 0;
+    int second_minutes_listener = 0;
+    std::vector<WorldTime> hour_times;
+    std::vector<WorldTime> half_hour_times;
+    const auto minute = ticker(clock, minutes{1}, [&](const Event<Tick>& event) {
+        check(event.emitter == clock && event.receiver == clock && event.data->time == now(clock),
+            "Ticker did not deliver at its exact deadline");
+        ++minutes_seen;
+    });
+    check(ticker(clock, minutes{1}, [&](const Event<Tick>&) { ++second_minutes_listener; }) == minute,
+        "Matching ticker did not reuse its ID");
+    auto hour = ticker(clock, hours{1}, [&](const Event<Tick>& event) {
+        hour_times.push_back(event.data->time);
+    });
+    auto half_hour = ticker(clock, hours{1}, minutes{30}, [&](const Event<Tick>& event) {
+        half_hour_times.push_back(event.data->time);
+    });
+    check(minute != hour && hour != half_hour, "Different ticker schedules shared an ID");
+
+    std::vector<TimeScaleChanged> speeds;
+    listen<TimeScaleChanged>(clock, [&](const Event<TimeScaleChanged>& event) {
+        speeds.push_back(*event.data);
+    });
+    set_time_scale(clock, 2.0);
+    advance_clock(clock, minutes{30});
+    check(now(clock) == hours{1} && minutes_seen == 60 && second_minutes_listener == 60,
+        "Scaled advance or repeated ticker listeners incorrect");
+    check(hour_times == std::vector<WorldTime>{hours{1}} &&
+        half_hour_times == std::vector<WorldTime>{minutes{30}}, "Ticker offsets incorrect");
+    check(timestamp(clock) == WorldTimestamp{epoch + hours{1}}, "WorldClock timestamp did not advance");
+
+    set_paused(clock, true);
+    advance_clock(clock, hours{5});
+    check(now(clock) == hours{1} && minutes_seen == 60, "Paused clock advanced");
+    set_paused(clock, false);
+    set_time_scale(clock, 0);
+    advance_clock(clock, hours{1});
+    check(now(clock) == hours{1}, "Zero scale advanced");
+    set_time_scale(clock, 0.5);
+    advance_clock(clock, hours{1});
+    check(now(clock) == minutes{90} && half_hour_times.back() == minutes{90}
+        && minutes_seen == 90, "Fractional scaling or offset recurrence incorrect");
+    set_time_scale(clock, 0.5);
+    check(speeds.size() == 5 && speeds[0].previous_scale == 1 && speeds[0].scale == 2
+        && speeds[1].paused && !speeds[2].paused && speeds[3].scale == 0,
+        "Time scale or pause events were incorrect");
+
+    std::vector<WorldTime> late_ticks;
+    ticker(clock, minutes{15}, minutes{5}, [&](const Event<Tick>& event) { late_ticks.push_back(event.data->time); });
+    advance_clock(clock, minutes{10});
+    check(late_ticks == std::vector<WorldTime>{minutes{95}}, "Late ticker replayed past ticks or lost alignment");
+    destroy_entity(clock);
+}
+
+void world_clock_alarms_and_ordering() {
+    using namespace std::chrono;
+    Entity clock = create_entity();
+    create_component<WorldClock>(clock);
+    create_payload<ObservableState>(clock);
+    struct StateReaction {};
+    int reactions = 0;
+    observe<ObservableState>(clock, [&](const StateEvent<ObservableState>&) {
+        emit<StateReaction>(clock, {});
+    });
+    listen<StateReaction>(clock, [&](const Event<StateReaction>&) {
+        ++reactions;
+        check(now(clock) == seconds{1}, "Nested event ran after the clock advanced to a later deadline");
+    });
+    std::vector<int> order;
+    ticker(clock, seconds{1}, [&](const Event<Tick>& event) {
+        auto second = static_cast<int>(duration_cast<seconds>(event.data->time).count());
+        order.push_back(second * 10);
+        check(now(clock) == event.data->time, "Clock was not at ticker deadline");
+        if (second == 1) {
+            set<ObservableState>(clock, {25, "updated by ticker"});
+            timer(clock, milliseconds{500}, [&] {
+                check(now(clock) == milliseconds{1500}, "Nested timer deadline wrong");
+                order.push_back(15);
+            });
+        }
+        if (second == 2) {
+            check(get<ObservableState>(clock)->count == 25, "Next ticker ran before queued state change");
+        }
+    });
+    alarm(clock, seconds{1}, [&](WorldTime deadline) {
+        check(deadline == seconds{1} && now(clock) == deadline, "Alarm deadline incorrect");
+        check(get<ObservableState>(clock)->count == 25, "Alarm ran before queued ticker changes");
+        order.push_back(11);
+        timer(clock, WorldTime::zero(), [&] { order.push_back(12); });
+    });
+    const auto epoch = sys_days{year{1500} / January / 1};
+    set_epoch(clock, WorldTimestamp{epoch});
+    alarm(clock, WorldTimestamp{epoch + seconds{2}}, [&] { order.push_back(21); });
+
+    advance_clock(clock, seconds{3});
+    check(order == std::vector{10, 11, 12, 15, 20, 21, 30},
+        "Tickers and alarms did not run in deadline and registration order");
+    check(now(clock) == seconds{3}, "Advance did not finish at target time");
+    check(reactions == 1, "Nested ticker reaction was lost");
+    timer(clock, seconds{1}, [&] { order.push_back(41); });
+    advance_clock(clock, seconds{2});
+    check(order == std::vector{10, 11, 12, 15, 20, 21, 30, 40, 41, 50},
+        "Timer fired at wrong time or an alarm repeated");
+    destroy_entity(clock);
+}
+
+void world_clock_lifecycle() {
+    using namespace std::chrono;
+    Entity clock = create_entity();
+    create_component<WorldClock>(clock);
+    int ticks = 0;
+    auto old_id = ticker(clock, seconds{1}, [&](const Event<Tick>&) {
+        ++ticks;
+        if (now(clock) == seconds{1}) set_paused(clock, true);
+    });
+    advance_clock(clock, seconds{10});
+    check(now(clock) == seconds{1} && ticks == 1, "Pause during advance failed");
+    set_paused(clock, false);
+    timer(clock, seconds{1}, [&] { advance_clock(clock, seconds{2}); });
+    advance_clock(clock, seconds{1});
+    check(now(clock) == seconds{4} && ticks == 4, "Nested advance corrupted clock progression");
+    alarm(clock, seconds{5}, [] { throw std::runtime_error("alarm failed"); });
+    expect_throw<std::runtime_error>([&] { advance_clock(clock, seconds{1}); });
+    check(now(clock) == seconds{5}, "Failed alarm lost elapsed time");
+    advance_clock(clock, seconds{1});
+    check(now(clock) == seconds{6} && ticks == 6, "Failed alarm remained scheduled or blocked clock");
+
+    expect_throw<std::invalid_argument>([&] { set_time_scale(clock, -1); });
+    expect_throw<std::invalid_argument>([&] { set_time_scale(clock, std::numeric_limits<double>::infinity()); });
+    expect_throw<std::invalid_argument>([&] { advance_clock(clock, seconds{-1}); });
+    expect_throw<std::invalid_argument>([&] { create_ticker(clock, WorldTime::zero()); });
+    expect_throw<std::invalid_argument>([&] { create_ticker(clock, seconds{1}, seconds{-1}); });
+    expect_throw<std::invalid_argument>([&] { alarm(clock, seconds{1}, [] {}); });
+    expect_throw<std::invalid_argument>([&] { timer(clock, seconds{-1}, [] {}); });
+    expect_throw<std::logic_error>([&] { alarm(clock, WorldTimestamp{}, [] {}); });
+
+    timer(clock, seconds{1}, [&] { destroy_component<WorldClock>(clock); });
+    advance_clock(clock, seconds{10});
+    check(!find_component<WorldClock>(clock) && get<Observers>(clock)->entries.empty(),
+        "Destroying WorldClock in a callback retained its ticker subscriptions");
+    create_component<WorldClock>(clock);
+    int new_ticks = 0;
+    auto new_id = ticker(clock, seconds{1}, [&](const Event<Tick>&) { ++new_ticks; });
+    advance_clock(clock, seconds{1});
+    check(new_id != old_id && new_ticks == 1 && ticks == 7 && now(clock) == seconds{1},
+        "Recreated WorldClock reused obsolete schedules or time");
+    destroy_entity(clock);
+}
+
+void independent_world_clocks() {
+    using namespace std::chrono;
+    Entity first = create_entity();
+    Entity second = create_entity();
+    set_parent(second, first);
+    create_component<WorldClock>(first);
+    create_component<WorldClock>(second);
+    set_time_scale(second, 3);
+
+    int first_ticks = 0;
+    int second_ticks = 0;
+    ticker(first, seconds{1}, [&](const Event<Tick>&) { ++first_ticks; });
+    auto second_id = create_ticker(second, seconds{1});
+    listen<Tick>(first, [&](const Event<Tick>& event) {
+        if (event.emitter == second && event.data->id == second_id) ++second_ticks;
+    });
+    advance_clock(second, seconds{1});
+    check(now(first) == WorldTime::zero() && now(second) == seconds{3}
+        && first_ticks == 0 && second_ticks == 3, "WorldClock instances shared time or ticker subscriptions");
+    advance_clock(first, seconds{1});
+    check(now(first) == seconds{1} && now(second) == seconds{3} && first_ticks == 1,
+        "First WorldClock did not advance independently");
+    destroy_tree(first);
+}
+
 }
 
 int main() {
@@ -593,6 +779,10 @@ int main() {
         observable_failures();
         change_aware_updates();
         factories();
+        world_clock_time_and_tickers();
+        world_clock_alarms_and_ordering();
+        world_clock_lifecycle();
+        independent_world_clocks();
         handles();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {

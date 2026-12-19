@@ -292,6 +292,76 @@ A Factory can also populate an existing live Entity via `named.apply(entity, "Ir
 
 When construction of a new entity fails, its attached tree is destroyed. Application to an existing Entity leaves responsibility for its changes with the construction Behavior. Destroy an owned tree explicitly using `destroy_tree(root)`; ordinary `destroy_entity` detaches its children.
 
+## WorldClock
+
+`WorldClock` is a built-in Component that tracks elapsed world time and schedules recurring and one-shot work. A new instance starts at zero with a time scale of 1. The application advances the clock by elapsed wall time on the thread that owns the world.
+
+```cpp
+#include <chrono>
+using namespace std::chrono;
+
+Entity world = create_entity();
+create_component<WorldClock>(world);
+set_epoch(world, WorldTimestamp{sys_days{year{772} / March / 27} + hours{9}});
+
+set_time_scale(world, 60.0);
+advance_clock(world, seconds{1});
+
+// now(world) == minutes{1}
+// timestamp(world) == the fictional date at 09:01
+```
+
+`WorldTime` is a fractional-millisecond `std::chrono::duration`, so ordinary chrono durations work as arguments. `now()` returns the elapsed duration since the clock started. `timestamp()` returns an optional `WorldTimestamp` equal to the configured epoch plus elapsed time. Use `set_epoch(world, std::nullopt)` to remove the epoch.
+
+The scale can be any finite nonnegative number. Zero scale freezes time, and `set_paused(world, true)` temporarily freezes it while retaining the configured scale. Changes to either setting emit a `TimeScaleChanged` event containing the previous and new scale and pause status. An identical setting produces no event.
+
+```cpp
+listen<TimeScaleChanged>(world, [](const Event<TimeScaleChanged>& event) {
+    double scale = event.data->paused ? 0.0 : event.data->scale;
+    // Reflect the effective scale in a clock display.
+});
+```
+
+### Tickers
+
+A ticker has a positive resolution and a nonnegative offset from clock-zero. It ticks on that recurring schedule, starting at the first boundary strictly after the time at which it was registered.
+
+```cpp
+auto minute_id = ticker(world, minutes{1}, [](const Event<Tick>& event) {
+    // event.data->time is the elapsed world time at the minute boundary.
+});
+
+auto hourly_id = ticker(world, hours{1}, [](const Event<Tick>& event) {
+    // Runs on hour boundaries relative to the clock start.
+});
+
+auto half_past_id = ticker(world, hours{1}, minutes{30}, [](const Event<Tick>& event) {
+    // Runs on the corresponding half-hour boundaries.
+});
+```
+
+`ticker()` creates or reuses the ticker identified by its resolution and offset, registers the supplied Behavior for its events, and returns its unique `TickerId`. Several Behaviors may subscribe to the same ticker without creating duplicate schedules. Use `create_ticker()` to establish a schedule without a handler and `listen<Tick>()` to observe its general events. Every tick carries its ID and exact elapsed deadline, and can propagate through the Entity hierarchy.
+
+### Alarms and timers
+
+An alarm runs its Behavior once at an elapsed world deadline or at a world timestamp if an epoch has been configured. A timer is an alarm relative to the current elapsed time. Alarm Behaviors may accept the elapsed deadline or take no arguments.
+
+```cpp
+alarm(world, hours{2}, [](WorldTime deadline) {
+    // Runs at the two-hour mark since clock start.
+});
+
+timer(world, minutes{10}, [] {
+    // Runs ten world minutes after registration.
+});
+```
+
+An advance processes every crossed deadline in chronological order, including missed ticker boundaries. Ties are delivered in schedule registration order. During each callback, `now()` reports that callback's deadline, and queued Iroha events and state changes are processed before the next deadline. Alarms are discarded before invoking their Behaviors, so a callback can safely schedule new work.
+
+An alarm in the past is rejected. A deadline equal to now can run during the current advance or the next positive advance. A scale change during an advance applies to the next wall-time advance; pausing or setting the scale to zero stops the current advance at its last delivered time.
+
+`WorldClockState` and the schedules are owned Payloads of the WorldClock Component. Destroying it discards pending alarms and tickers and unregisters their convenience listeners. The Component may be recreated to start another clock at zero.
+
 ## Constructing more complex payloads
 
 `require_payload<T>()` default-constructs `T` when a component requires a missing payload. For types needing specific constructor arguments, supply a factory that returns a `std::unique_ptr<T>`.
@@ -344,6 +414,14 @@ An initializer that throws also removes its component instance and newly constru
 | `emit_state<T>(entity, payload)` | Replace a shared Payload unconditionally and deliver its state change event |
 | `set<T>(entity, payload)` | Replace a shared payload if changed and notify matching observers |
 | `update<T>(entity, edit)` | Copy and edit the latest shared payload, then apply change-aware set semantics |
+| `advance_clock(entity, elapsed)` | Advance a WorldClock by elapsed wall time |
+| `now(entity)`, `timestamp(entity)` | Read elapsed world time or its optional epoch-based timestamp |
+| `set_time_scale(entity, scale)`, `set_paused(entity, paused)` | Control how wall time advances world time |
+| `set_epoch(entity, epoch)` | Set or remove the WorldClock's reference timestamp |
+| `create_ticker(entity, resolution, offset)` | Create or reuse a recurring ticker |
+| `ticker(entity, resolution, offset, behavior)` | Create or reuse a ticker and subscribe a Behavior; offset defaults to zero |
+| `alarm(entity, deadline, behavior)` | Schedule a one-shot Behavior |
+| `timer(entity, delay, behavior)` | Schedule a one-shot Behavior relative to now |
 
 Creation requires a live entity. Registering a component type twice, creating a second instance of the same component type on an entity, or creating duplicate shared data directly results in an exception. Destruction functions return whether the requested entity or component existed.
 

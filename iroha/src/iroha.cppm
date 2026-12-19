@@ -2,6 +2,8 @@ module;
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <deque>
@@ -17,6 +19,7 @@ module;
 #include <type_traits>
 #include <typeindex>
 #include <utility>
+#include <variant>
 #include <vector>
 
 export module iroha;
@@ -151,6 +154,43 @@ struct Observers {
 
 struct Observable {};
 
+// Elapsed world time is independent of any particular calendar or wall clock.
+using WorldTime = std::chrono::duration<double, std::milli>;
+using WorldTimestamp = std::chrono::sys_time<WorldTime>;
+using TickerId = std::uint64_t;
+
+struct Tick {
+    TickerId id;
+    WorldTime time;
+};
+
+struct TimeScaleChanged {
+    double previous_scale;
+    double scale;
+    bool was_paused;
+    bool paused;
+};
+
+using AlarmBehavior = Behavior<void(WorldTime)>;
+
+struct WorldClockState {
+    WorldTime elapsed{};
+    double time_scale = 1.0;
+    bool paused = false;
+    std::optional<WorldTimestamp> epoch;
+};
+
+struct WorldClock {
+    Behavior<WorldTime(const Component&)> now;
+    Behavior<std::optional<WorldTimestamp>(const Component&)> timestamp;
+    Behavior<void(const Component&, WorldTime)> advance;
+    Behavior<void(const Component&, double)> set_time_scale;
+    Behavior<void(const Component&, bool)> set_paused;
+    Behavior<void(const Component&, std::optional<WorldTimestamp>)> set_epoch;
+    Behavior<TickerId(const Component&, WorldTime, WorldTime)> create_ticker;
+    Behavior<void(const Component&, WorldTime, AlarmBehavior)> alarm;
+};
+
 }
 
 namespace iroha::detail {
@@ -221,13 +261,13 @@ private:
 EntityHandles handles;
 std::atomic<ComponentId> next_component_id{1};
 
-ComponentId allocate_component_id() {
-    auto id = next_component_id.load(std::memory_order_relaxed);
+std::uint64_t allocate_id(std::atomic<std::uint64_t>& next_id, const char* exhaustion) {
+    auto id = next_id.load(std::memory_order_relaxed);
     do {
-        if (id == std::numeric_limits<ComponentId>::max()) {
-            throw std::overflow_error("Component IDs exhausted");
+        if (id == std::numeric_limits<std::uint64_t>::max()) {
+            throw std::overflow_error(exhaustion);
         }
-    } while (!next_component_id.compare_exchange_weak(id, id + 1, std::memory_order_relaxed));
+    } while (!next_id.compare_exchange_weak(id, id + 1, std::memory_order_relaxed));
     return id;
 }
 
@@ -324,7 +364,7 @@ const Component& create_component(Entity entity, std::type_index type) {
     const auto& definition = definitions.at(type);
     std::optional<ComponentId> id;
     if (!definition.owned->empty()) {
-        id = allocate_component_id();
+        id = allocate_id(next_component_id, "Component IDs exhausted");
     }
 
     // Record only newly inserted payloads, so existing shared data survives failure.
@@ -417,26 +457,39 @@ void detach_hierarchy(Entity entity) {
 }
 
 std::deque<std::move_only_function<void()>> emissions;
+std::deque<std::move_only_function<void()>> continuations;
 bool delivering = false;
 
-void enqueue_emission(std::move_only_function<void()> operation) {
-    emissions.push_back(std::move(operation));
+void drain_emissions() {
     if (delivering) {
         return;
     }
     delivering = true;
     try {
-        while (!emissions.empty()) {
-            auto next = std::move(emissions.front());
-            emissions.pop_front();
+        while (!emissions.empty() || !continuations.empty()) {
+            auto& pending = emissions.empty() ? continuations : emissions;
+            auto next = std::move(pending.front());
+            pending.pop_front();
             next();
         }
     } catch (...) {
         emissions.clear();
+        continuations.clear();
         delivering = false;
         throw;
     }
     delivering = false;
+}
+
+void enqueue_emission(std::move_only_function<void()> operation) {
+    emissions.push_back(std::move(operation));
+    drain_emissions();
+}
+
+// Continue a multi-step operation only after reactions to its previous step settle.
+void enqueue_continuation(std::move_only_function<void()> operation) {
+    continuations.push_back(std::move(operation));
+    drain_emissions();
 }
 
 std::optional<Entity> propagated_parent(Entity entity) {
@@ -799,10 +852,309 @@ void update(Entity entity, Edit edit) {
 
 namespace iroha::detail {
 
+struct ClockTicker {
+    TickerId id;
+    WorldTime resolution;
+    WorldTime offset;
+    double occurrence;
+};
+
+struct ClockDeadline {
+    WorldTime time;
+    std::variant<ClockTicker, AlarmBehavior> action;
+};
+
+struct ClockSchedule {
+    Entity owner = 0;
+    std::vector<ClockDeadline> deadlines;
+    std::vector<ObserverId> subscriptions;
+    std::deque<WorldTime> pending_advances;
+    bool advancing = false;
+    ClockSchedule() = default;
+    ClockSchedule(const ClockSchedule&) = delete;
+    ClockSchedule& operator=(const ClockSchedule&) = delete;
+    ~ClockSchedule() {
+        for (auto id : subscriptions) unobserve(owner, id);
+    }
+};
+
+std::atomic<TickerId> next_ticker_id{1};
+
+bool valid_time(WorldTime value) {
+    return std::isfinite(value.count()) && value >= WorldTime::zero();
+}
+
+const Component& world_clock(Entity entity) {
+    auto* clock = iroha::find_component<WorldClock>(entity);
+    if (!clock) throw std::invalid_argument("Entity has no WorldClock");
+    return *clock;
+}
+
+WorldTime ticker_deadline(const ClockTicker& ticker) {
+    return WorldTime{std::fma(ticker.occurrence, ticker.resolution.count(), ticker.offset.count())};
+}
+
+TickerId create_clock_ticker(const Component& self, WorldTime resolution, WorldTime offset) {
+    if (!valid_time(resolution) || resolution == WorldTime::zero() || !valid_time(offset)) {
+        throw std::invalid_argument("Ticker requires a positive finite resolution and nonnegative offset");
+    }
+    auto& schedule = *self.get<ClockSchedule>();
+    auto elapsed = self.get<WorldClockState>()->elapsed;
+    for (const auto& entry : schedule.deadlines) {
+        if (auto* ticker = std::get_if<ClockTicker>(&entry.action);
+            ticker && ticker->resolution == resolution && ticker->offset == offset) {
+            return ticker->id;
+        }
+    }
+    ClockTicker ticker{allocate_id(next_ticker_id, "Ticker IDs exhausted"), resolution, offset, 0};
+    if (offset <= elapsed) {
+        ticker.occurrence = std::floor((elapsed - offset) / resolution) + 1;
+    }
+    auto deadline = ticker_deadline(ticker);
+    // Rounding at an exact boundary must not reissue that boundary.
+    if (deadline <= elapsed) {
+        ++ticker.occurrence;
+        deadline = ticker_deadline(ticker);
+    }
+    if (!valid_time(deadline) || deadline <= elapsed) {
+        throw std::overflow_error("Ticker interval exceeds clock precision");
+    }
+    schedule.deadlines.push_back({deadline, ticker});
+    return ticker.id;
+}
+
+void schedule_clock_alarm(const Component& self, WorldTime deadline, AlarmBehavior handler) {
+    if (!valid_time(deadline) || deadline < self.get<WorldClockState>()->elapsed || !handler) {
+        throw std::invalid_argument("Alarm requires a Behavior and a finite deadline at or after now");
+    }
+    self.get<ClockSchedule>()->deadlines.push_back({deadline, std::move(handler)});
+}
+
+// Each crossed deadline gets a turn in the existing event queue. This lets
+// observers and alarms schedule more work before the next deadline is processed.
+struct ClockAdvance {
+    Component clock;
+    WorldTime end;
+    bool complete = false;
+    ~ClockAdvance() {
+        if (!complete) {
+            if (auto* schedule = clock.get<ClockSchedule>()) {
+                schedule->advancing = false;
+                schedule->pending_advances.clear();
+            }
+        }
+    }
+};
+
+void advance_deadline(const std::shared_ptr<ClockAdvance>& run);
+
+void begin_clock_advance(const std::shared_ptr<ClockAdvance>& run, WorldTime wall_elapsed) {
+    auto* state = run->clock.get<WorldClockState>();
+    if (!state) return;
+    run->end = state->elapsed;
+    if (!state->paused) run->end += wall_elapsed * state->time_scale;
+    if (!valid_time(run->end)) throw std::overflow_error("WorldClock time overflow");
+    advance_deadline(run);
+}
+
+void finish_clock_advance(const std::shared_ptr<ClockAdvance>& run, ClockSchedule& schedule) {
+    if (schedule.pending_advances.empty()) {
+        schedule.advancing = false;
+        run->complete = true;
+    } else {
+        auto next = schedule.pending_advances.front();
+        schedule.pending_advances.pop_front();
+        enqueue_continuation([run, next] { begin_clock_advance(run, next); });
+    }
+}
+
+void advance_deadline(const std::shared_ptr<ClockAdvance>& run) {
+    auto* state = run->clock.get<WorldClockState>();
+    auto* schedule = run->clock.get<ClockSchedule>();
+    if (!state || !schedule) return;
+    if (state->paused || state->time_scale == 0) {
+        finish_clock_advance(run, *schedule);
+        return;
+    }
+
+    auto next = std::min_element(schedule->deadlines.begin(), schedule->deadlines.end(),
+        [](const ClockDeadline& left, const ClockDeadline& right) { return left.time < right.time; });
+    if (next == schedule->deadlines.end() || next->time > run->end) {
+        state->elapsed = run->end;
+        finish_clock_advance(run, *schedule);
+        return;
+    }
+
+    const auto deadline = next->time;
+    if (auto* ticker = std::get_if<ClockTicker>(&next->action)) {
+        auto event = std::make_shared<const Tick>(Tick{ticker->id, deadline});
+        auto following = *ticker;
+        ++following.occurrence;
+        auto following_deadline = ticker_deadline(following);
+        if (!valid_time(following_deadline) || following_deadline <= deadline) {
+            throw std::overflow_error("Ticker interval exceeds clock precision");
+        }
+        *ticker = following;
+        next->time = following_deadline;
+        state->elapsed = deadline;
+        publish(run->clock.entity(), typeid(Tick), std::move(event));
+    } else {
+        auto handler = std::move(std::get<AlarmBehavior>(next->action));
+        schedule->deadlines.erase(next);
+        state->elapsed = deadline;
+        handler(deadline);
+    }
+    enqueue_continuation([run] { advance_deadline(run); });
+}
+
+void advance_world_clock(const Component& self, WorldTime wall_elapsed) {
+    if (!valid_time(wall_elapsed)) throw std::invalid_argument("Invalid elapsed wall time");
+    if (wall_elapsed == WorldTime::zero()) return;
+    enqueue_emission([self, wall_elapsed] {
+        auto* schedule = self.get<ClockSchedule>();
+        if (!schedule) return;
+        if (schedule->advancing) {
+            schedule->pending_advances.push_back(wall_elapsed);
+            return;
+        }
+        auto run = std::shared_ptr<ClockAdvance>(new ClockAdvance{self, {}});
+        schedule->advancing = true;
+        begin_clock_advance(run, wall_elapsed);
+    });
+}
+
+void change_clock_speed(const Component& self, double scale, bool paused) {
+    if (!std::isfinite(scale) || scale < 0) throw std::invalid_argument("Invalid world time scale");
+    auto& state = *self.get<WorldClockState>();
+    if (state.time_scale == scale && state.paused == paused) return;
+    TimeScaleChanged event{state.time_scale, scale, state.paused, paused};
+    state.time_scale = scale;
+    state.paused = paused;
+    emit<TimeScaleChanged>(self.entity(), event);
+}
+
+}
+
+export namespace iroha {
+
+WorldTime now(Entity clock) {
+    return component_behaviors<WorldClock>().now(detail::world_clock(clock));
+}
+
+std::optional<WorldTimestamp> timestamp(Entity clock) {
+    return component_behaviors<WorldClock>().timestamp(detail::world_clock(clock));
+}
+
+void advance_clock(Entity clock, WorldTime wall_elapsed) {
+    component_behaviors<WorldClock>().advance(detail::world_clock(clock), wall_elapsed);
+}
+
+void set_time_scale(Entity clock, double scale) {
+    component_behaviors<WorldClock>().set_time_scale(detail::world_clock(clock), scale);
+}
+
+void set_paused(Entity clock, bool paused) {
+    component_behaviors<WorldClock>().set_paused(detail::world_clock(clock), paused);
+}
+
+void set_epoch(Entity clock, std::optional<WorldTimestamp> epoch) {
+    component_behaviors<WorldClock>().set_epoch(detail::world_clock(clock), epoch);
+}
+
+TickerId create_ticker(Entity clock, WorldTime resolution, WorldTime offset = {}) {
+    return component_behaviors<WorldClock>().create_ticker(detail::world_clock(clock), resolution, offset);
+}
+
+TickerId ticker(Entity clock, WorldTime resolution, WorldTime offset,
+                Behavior<void(const Event<Tick>&)> handler) {
+    if (!handler) throw std::invalid_argument("Ticker needs a Behavior");
+    auto id = create_ticker(clock, resolution, offset);
+    auto& schedule = *detail::world_clock(clock).get<detail::ClockSchedule>();
+    auto observer = listen<Tick>(clock, [clock, id, handler = std::move(handler)](const Event<Tick>& event) {
+        if (event.emitter == clock && event.data->id == id) handler(event);
+    });
+    try {
+        schedule.subscriptions.push_back(observer);
+    } catch (...) {
+        unobserve(clock, observer);
+        throw;
+    }
+    return id;
+}
+
+TickerId ticker(Entity clock, WorldTime resolution, Behavior<void(const Event<Tick>&)> handler) {
+    return ticker(clock, resolution, WorldTime::zero(), std::move(handler));
+}
+
+void alarm(Entity clock, WorldTime deadline, AlarmBehavior handler) {
+    component_behaviors<WorldClock>().alarm(detail::world_clock(clock), deadline, std::move(handler));
+}
+
+void alarm(Entity clock, WorldTimestamp deadline, AlarmBehavior handler) {
+    auto epoch = detail::world_clock(clock).get<WorldClockState>()->epoch;
+    if (!epoch) throw std::logic_error("WorldClock has no epoch");
+    alarm(clock, deadline - *epoch, std::move(handler));
+}
+
+void timer(Entity clock, WorldTime delay, AlarmBehavior handler) {
+    if (!detail::valid_time(delay)) throw std::invalid_argument("Invalid timer delay");
+    alarm(clock, now(clock) + delay, std::move(handler));
+}
+
+void alarm(Entity clock, WorldTime deadline, Behavior<void()> handler) {
+    if (!handler) throw std::invalid_argument("Alarm needs a Behavior");
+    alarm(clock, deadline, [handler = std::move(handler)](WorldTime) { handler(); });
+}
+
+void alarm(Entity clock, WorldTimestamp deadline, Behavior<void()> handler) {
+    if (!handler) throw std::invalid_argument("Alarm needs a Behavior");
+    alarm(clock, deadline, [handler = std::move(handler)](WorldTime) { handler(); });
+}
+
+void timer(Entity clock, WorldTime delay, Behavior<void()> handler) {
+    if (!detail::valid_time(delay)) throw std::invalid_argument("Invalid timer delay");
+    alarm(clock, now(clock) + delay, std::move(handler));
+}
+
+}
+
+namespace iroha::detail {
+
 const bool builtins_registered = [] {
     define(ComponentDefinition<ChildOf>{.shared = {require_payload<Parent>()}});
     define(ComponentDefinition<ParentOf>{.shared = {require_payload<Children>()}});
     define(ComponentDefinition<Observable>{.shared = {require_payload<Observers>()}});
+    define(ComponentDefinition<WorldClock>{
+        .behaviors = {
+            .now = [](const Component& self) { return self.get<WorldClockState>()->elapsed; },
+            .timestamp = [](const Component& self) -> std::optional<WorldTimestamp> {
+                const auto& state = *self.get<WorldClockState>();
+                if (!state.epoch) return std::nullopt;
+                auto time = *state.epoch + state.elapsed;
+                if (!std::isfinite(time.time_since_epoch().count())) {
+                    throw std::overflow_error("WorldClock timestamp overflow");
+                }
+                return time;
+            },
+            .advance = advance_world_clock,
+            .set_time_scale = [](const Component& self, double scale) {
+                change_clock_speed(self, scale, self.get<WorldClockState>()->paused);
+            },
+            .set_paused = [](const Component& self, bool paused) {
+                change_clock_speed(self, self.get<WorldClockState>()->time_scale, paused);
+            },
+            .set_epoch = [](const Component& self, std::optional<WorldTimestamp> epoch) {
+                if (epoch && !std::isfinite(epoch->time_since_epoch().count())) {
+                    throw std::invalid_argument("Invalid WorldClock epoch");
+                }
+                self.get<WorldClockState>()->epoch = epoch;
+            },
+            .create_ticker = create_clock_ticker,
+            .alarm = schedule_clock_alarm
+        },
+        .owned = {require_payload<WorldClockState>(), require_payload<ClockSchedule>()},
+        .initializer = [](const Component& self) { self.get<ClockSchedule>()->owner = self.entity(); }
+    });
     return true;
 }();
 

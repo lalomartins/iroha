@@ -35,6 +35,8 @@ Built-in hierarchy components maintain parent and children payloads. The built-i
 
 A typed Factory runs a construction Behavior against either a newly allocated Entity or an existing Entity. Clockwork uses Factories to realize its UI recipes into entities, giving every widget and composite a live identity while allowing state and observation to cross UI hierarchy boundaries.
 
+WorldClock is a built-in Component for advancing scaled world time, independent of any particular game or presentation. Its owned state and schedules support a calendar reference, recurring tick events and one-shot alarms. The application supplies elapsed wall time on the owning thread, and deadlines are processed through the Iroha event queue in chronological order.
+
 ## Future Iroha runtime
 
 Iroha is a living environment, not just a launcher or an application framework. A world persists across sessions. Objects have stable identities, persistent references, structure and behavior. Classes, traits, services (including singletons) and their behavior associations are declared separately from executable behavior.
