@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
         return result;
     }
 
-    window.resize(1024, 720);
+    window.resize(1440, 900);
     window.setWindowTitle(QApplication::translate("toplevel", "Demo"));
 
     auto shared = std::make_shared<clockwork::ui::State<clockwork::ui::gallery::GalleryState>>(clockwork::ui::gallery::GalleryState{});

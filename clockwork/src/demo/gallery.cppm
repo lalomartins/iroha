@@ -5,6 +5,7 @@ module;
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 export module clockwork.ui.gallery;
@@ -37,7 +38,40 @@ const auto Gallery = Composite<GalleryState>{
             });
         };
 
-        return Column{.children = {
+        const iroha::Entity gallery = context.entity();
+        gallery.listen<Clicked>([gallery](const iroha::Event<Clicked>& event) {
+            if (event.emitter == find_node(gallery, "demo-button")) {
+                if (auto* console = find_node(gallery, "console").get<TextConsole>()) {
+                    console->print("Button clicked!");
+                }
+            }
+        });
+
+        auto console = TextConsole{
+            .node_id = "console",
+            .prompt = "> ",
+            .placeholder = "Type a message or use the controls",
+            .history = true,
+            .multiline = false,
+        }.on_submit([context](std::string text) {
+            const iroha::Entity entity = find_node(context.entity(), "console");
+            if (auto* target = entity.get<TextConsole>()) {
+                target->note(std::move(text));
+            }
+        }).watch(WholeState<GalleryState>{}, [](TextConsole& target, const StateUpdate<GalleryState>& state) {
+            if (!state.previous) return;
+            if (state.previous->progress != state.current->progress) {
+                char value[32];
+                std::snprintf(value, sizeof(value), "%.3g", state.current->progress);
+                target.print(std::string{"Set progress to "} + value);
+            }
+            if (state.previous->toggle != state.current->toggle) {
+                target.print(state.current->toggle ? "Set toggle to true" : "Set toggle to false");
+            }
+        });
+        console.print("Gallery console ready.");
+
+        return Row{.children = {Column{.children = {
             Row{.children = {
                 Text{.text = "Column"},
                 Column{.children = example_widgets()},
@@ -53,6 +87,7 @@ const auto Gallery = Composite<GalleryState>{
             Row{.children = {
                 Text{.text = "Button"},
                 Button{
+                    .node_id = "demo-button",
                     .text = "Click me!",
                     .on_click = [] { std::puts("Button clicked!"); },
                 },
@@ -119,7 +154,7 @@ const auto Gallery = Composite<GalleryState>{
                     Input<>{.value = "Longer text.\n\nThis is a multi-line input.\n\nIt should wrap and scroll.", .lines = 5},
                 }},
             }},
-        }};
+        }}, console}};
     }
 };
 }

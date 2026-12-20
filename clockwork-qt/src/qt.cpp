@@ -11,15 +11,19 @@ module;
 
 #include <QBoxLayout>
 #include <QCheckBox>
+#include <QColor>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFont>
 #include <QFrame>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -27,7 +31,10 @@ module;
 #include <QStyle>
 #include <QStyleOption>
 #include <QString>
+#include <QTextBrowser>
+#include <QTextCursor>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QToolButton>
 #include <QWidget>
 
@@ -285,6 +292,182 @@ Rendered render_text_input(iroha::Entity entity) {
     return {std::move(widget), std::move(refresh)};
 }
 
+class ConsoleEditor final : public QObject {
+public:
+    ConsoleEditor(QWidget* editor, iroha::Entity entity, bool multiline,
+                  std::function<QString()> read, std::function<void(const QString&)> write)
+        : QObject(editor), entity_(entity), multiline_(multiline), read_(std::move(read)),
+          write_(std::move(write)) {
+        editor->installEventFilter(this);
+    }
+
+    void submit() {
+        auto text = read_().toStdString();
+        if (text.empty()) return;
+        write_({});
+        history_position_.reset();
+        candidates_.clear();
+        if (auto* console = entity_.get<TextConsole>()) console->submit(std::move(text));
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() != QEvent::KeyPress) return QObject::eventFilter(watched, event);
+        auto* key = static_cast<QKeyEvent*>(event);
+        auto* console = entity_.get<TextConsole>();
+        if (!console) return false;
+        const bool control = key->modifiers().testFlag(Qt::ControlModifier);
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && (!multiline_ || control)) {
+            submit();
+            return true;
+        }
+        if (console->history && (!multiline_ || control)) {
+            if (key->key() == Qt::Key_Up && !console->input_history.empty()) {
+                navigate(console->input_history, true);
+                return true;
+            }
+            if (key->key() == Qt::Key_Down && history_position_) {
+                navigate(console->input_history, false);
+                return true;
+            }
+        }
+        if (key->key() == Qt::Key_Tab && console->completion_handler) {
+            complete(*console);
+            return true;
+        }
+        candidates_.clear();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void navigate(const std::vector<std::string>& history, bool older) {
+        candidates_.clear();
+        if (!history_position_) {
+            draft_ = read_();
+            history_position_ = history.size();
+        }
+        auto& position = *history_position_;
+        if (position > history.size()) position = history.size();
+        if (older && position > 0) --position;
+        if (!older && position < history.size()) ++position;
+        if (position == history.size()) {
+            write_(draft_);
+            history_position_.reset();
+        } else {
+            write_(QString::fromStdString(history[position]));
+        }
+    }
+
+    void complete(const TextConsole& console) {
+        const auto current = read_().toStdString();
+        if (candidates_.empty() || current != candidates_[candidate_]) {
+            candidates_ = console.complete(current);
+            candidate_ = 0;
+        } else {
+            candidate_ = (candidate_ + 1) % candidates_.size();
+        }
+        if (!candidates_.empty()) write_(QString::fromStdString(candidates_[candidate_]));
+    }
+
+    iroha::Entity entity_;
+    bool multiline_;
+    std::function<QString()> read_;
+    std::function<void(const QString&)> write_;
+    std::optional<std::size_t> history_position_;
+    QString draft_;
+    std::vector<std::string> candidates_;
+    std::size_t candidate_ = 0;
+};
+
+void append_console_entry(QTextBrowser& browser, const ConsoleEntry& entry, bool first) {
+    QTextCursor cursor(browser.document());
+    cursor.movePosition(QTextCursor::End);
+    if (!first) cursor.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+    if (entry.style == ConsoleStyle::markdown) {
+        QTextDocument markdown;
+        markdown.setMarkdown(QString::fromStdString(entry.text),
+            QTextDocument::MarkdownFeatures{QTextDocument::MarkdownDialectGitHub, QTextDocument::MarkdownNoHTML});
+        cursor.insertFragment(QTextDocumentFragment(&markdown));
+        return;
+    }
+    QTextCharFormat format;
+    switch (entry.style) {
+        case ConsoleStyle::warning:
+            format.setForeground(QColor(190, 120, 0));
+            format.setFontWeight(QFont::DemiBold);
+            break;
+        case ConsoleStyle::error:
+            format.setForeground(QColor(210, 55, 55));
+            format.setFontWeight(QFont::Bold);
+            break;
+        case ConsoleStyle::important: format.setFontWeight(QFont::Bold); break;
+        case ConsoleStyle::note: format.setForeground(browser.palette().color(QPalette::PlaceholderText)); break;
+        default: break;
+    }
+    cursor.insertText(QString::fromStdString(entry.text), format);
+}
+
+Rendered render_console(iroha::Entity entity) {
+    const auto& console = *entity.get<TextConsole>();
+    auto container = std::make_unique<QWidget>();
+    auto* layout = new QVBoxLayout(container.get());
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* output = new QTextBrowser(container.get());
+    output->setOpenLinks(false);
+    output->setOpenExternalLinks(false);
+    output->setAccessibleName(QStringLiteral("Console output"));
+    layout->addWidget(output, 1);
+    if (console.show_input) {
+        auto* input_row = new QHBoxLayout();
+        layout->addLayout(input_row);
+        auto* prompt = new QLabel(QString::fromStdString(console.prompt), container.get());
+        prompt->setTextFormat(Qt::PlainText);
+        prompt->setVisible(!console.prompt.empty());
+        input_row->addWidget(prompt);
+        ConsoleEditor* input;
+        if (console.multiline) {
+            auto* editor = new QPlainTextEdit(container.get());
+            editor->setPlaceholderText(QString::fromStdString(console.placeholder));
+            editor->setAccessibleName(QStringLiteral("Console input"));
+            editor->setFixedHeight(editor->fontMetrics().lineSpacing() * 3 + 16);
+            input_row->addWidget(editor, 1);
+            input = new ConsoleEditor(editor, entity, true, [editor] { return editor->toPlainText(); },
+                [editor](const QString& text) { editor->setPlainText(text); editor->moveCursor(QTextCursor::End); });
+        } else {
+            auto* editor = new QLineEdit(container.get());
+            editor->setPlaceholderText(QString::fromStdString(console.placeholder));
+            editor->setAccessibleName(QStringLiteral("Console input"));
+            input_row->addWidget(editor, 1);
+            input = new ConsoleEditor(editor, entity, false, [editor] { return editor->text(); },
+                [editor](const QString& text) { editor->setText(text); });
+        }
+        auto* send = new QPushButton(QStringLiteral("Send"), container.get());
+        input_row->addWidget(send);
+        QObject::connect(send, &QPushButton::clicked, input, [input] { input->submit(); });
+    }
+
+    auto refresh = [entity, output, rendered = std::size_t{0}, revision = std::size_t{0},
+                    previous = static_cast<const TextConsole*>(nullptr)]() mutable {
+        auto* state = entity.get<TextConsole>();
+        if (!state) return;
+        auto* scrollbar = output->verticalScrollBar();
+        const auto position = scrollbar->value();
+        const bool follow = position == scrollbar->maximum();
+        if (previous != state || revision != state->buffer_revision || rendered > state->entries.size()) {
+            output->clear();
+            rendered = 0;
+            revision = state->buffer_revision;
+            previous = state;
+        }
+        for (; rendered < state->entries.size(); ++rendered) {
+            append_console_entry(*output, state->entries[rendered], rendered == 0);
+        }
+        scrollbar->setValue(follow ? scrollbar->maximum() : position);
+    };
+    refresh();
+    return {std::move(container), std::move(refresh)};
+}
+
 template <typename T>
 Rendered render_number_input(iroha::Entity entity) {
     using Widget = std::conditional_t<std::same_as<T, int>, QSpinBox, QDoubleSpinBox>;
@@ -381,6 +564,9 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
     }
     if (component.get_if<Input<>>()) {
         return render_text_input(entity);
+    }
+    if (component.get_if<TextConsole>()) {
+        return render_console(entity);
     }
     if (component.get_if<Input<int>>()) {
         return render_number_input<int>(entity);

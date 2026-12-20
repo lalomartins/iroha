@@ -405,6 +405,53 @@ void verify_node_ids() {
     check(!find_node(root, "root"), "Lookup accessed a destroyed tree");
 }
 
+void verify_text_console() {
+    std::vector<std::string> submissions;
+    auto root = Node{Column{.children = {
+        TextConsole{.node_id = "console", .prompt = "> "}
+            .on_submit([&](std::string value) { submissions.push_back(std::move(value)); })
+            .completion([](const std::string& value) { return std::vector<std::string>{value + " help"}; }),
+        TextConsole{.node_id = "chat", .history = false, .multiline = true},
+    }}}.create();
+    auto entity = find_node(root, "console");
+    auto* console = entity.get<TextConsole>();
+    auto chat = find_node(root, "chat");
+    int events = 0;
+    root.listen<ConsoleSubmitted>([&](const iroha::Event<ConsoleSubmitted>& event) {
+        check(event.receiver == root && (event.emitter == entity || event.emitter == chat),
+            "Console submission did not propagate");
+        ++events;
+    });
+    int refreshes = 0;
+    root.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++refreshes; });
+    console->print("hello");
+    console->warn("warning");
+    console->error("error");
+    console->important("important");
+    console->note("note");
+    console->markdown("**bold**");
+    check(console->entries.size() == 6 && console->entries[1].style == ConsoleStyle::warning
+        && console->entries[2].style == ConsoleStyle::error && console->entries[3].style == ConsoleStyle::important
+        && console->entries[4].style == ConsoleStyle::note && console->entries[5].style == ConsoleStyle::markdown
+        && refreshes == 6, "Console did not retain styled output or signal refreshes");
+    console->submit("one");
+    console->submit("one");
+    console->submit("two");
+    console->submit("one");
+    console->submit("");
+    present_widget(entity, [&] { console->submit("feedback"); });
+    check(events == 4 && submissions == std::vector<std::string>{"one", "one", "two", "one"}
+        && console->input_history == std::vector<std::string>{"one", "two", "one"},
+        "Console did not deduplicate consecutive history entries while preserving submissions");
+    chat.get<TextConsole>()->submit("two\nlines");
+    check(events == 5 && chat.get<TextConsole>()->input_history.empty(), "History-disabled console recorded input");
+    check(console->complete("show") == std::vector<std::string>{"show help"}, "Completion failed");
+    console->clear();
+    check(console->entries.empty() && console->input_history.size() == 3 && refreshes == 7,
+        "Console clear did not preserve history and signal refresh");
+    root.destroy_tree();
+}
+
 }
 
 int main() {
@@ -416,6 +463,7 @@ int main() {
         verify_slot_unmount_during_delivery();
         verify_interaction_events();
         verify_node_ids();
+        verify_text_console();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -303,6 +303,10 @@ struct InputChanged {
     T value;
 };
 
+struct ConsoleSubmitted {
+    std::string text;
+};
+
 }
 
 namespace clockwork::ui::detail {
@@ -667,6 +671,80 @@ struct Input<T> : detail::RequiredComponent {
 
     void set(T next) { value = bounded(next); }
 };
+
+enum class ConsoleStyle { normal, warning, error, important, note, markdown };
+
+struct ConsoleEntry {
+    std::string text;
+    ConsoleStyle style = ConsoleStyle::normal;
+    bool operator==(const ConsoleEntry&) const = default;
+};
+
+struct TextConsole : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    std::string prompt;
+    std::string placeholder;
+    bool history = true;
+    bool multiline = false;
+    bool show_input = true;
+    ComponentSubscriptions<TextConsole> subscriptions;
+    std::vector<ConsoleEntry> entries;
+    std::size_t buffer_revision = 0;
+    std::vector<std::string> input_history;
+    std::function<void(std::string)> submit_handler;
+    std::function<std::vector<std::string>(const std::string&)> completion_handler;
+    iroha::Entity entity = iroha::Entity::None;
+
+    template <typename Self>
+    decltype(auto) on_submit(this Self&& self, std::function<void(std::string)> handler) {
+        self.submit_handler = std::move(handler);
+        return std::forward<Self>(self);
+    }
+
+    template <typename Self>
+    decltype(auto) completion(this Self&& self,
+        std::function<std::vector<std::string>(const std::string&)> handler) {
+        self.completion_handler = std::move(handler);
+        return std::forward<Self>(self);
+    }
+
+    void append(std::string text, ConsoleStyle style = ConsoleStyle::normal) {
+        entries.push_back({std::move(text), style});
+        if (entity) detail::widget_changed(entity);
+    }
+
+    void print(std::string text) { append(std::move(text)); }
+    void warn(std::string text) { append(std::move(text), ConsoleStyle::warning); }
+    void error(std::string text) { append(std::move(text), ConsoleStyle::error); }
+    void important(std::string text) { append(std::move(text), ConsoleStyle::important); }
+    void note(std::string text) { append(std::move(text), ConsoleStyle::note); }
+    void markdown(std::string text) { append(std::move(text), ConsoleStyle::markdown); }
+
+    void clear() {
+        entries.clear();
+        ++buffer_revision;
+        if (entity) detail::widget_changed(entity);
+    }
+
+    void submit(std::string text) const;
+
+    [[nodiscard]] std::vector<std::string> complete(const std::string& text) const {
+        auto handler = completion_handler;
+        return handler ? handler(text) : std::vector<std::string>{};
+    }
+};
+
+template <>
+struct Widget<TextConsole> {
+    iroha::Behavior<void(const iroha::Component&)> activate;
+    iroha::Behavior<void(const iroha::Component&, std::string)> submit;
+};
+
+inline void TextConsole::submit(std::string text) const {
+    if (auto* instance = entity.component<Widget<TextConsole>>()) {
+        iroha::component_behaviors<Widget<TextConsole>>().submit(*instance, std::move(text));
+    }
+}
 
 template <typename T>
 struct Radio : detail::RequiredComponent {
@@ -1067,6 +1145,7 @@ inline iroha::Factory<> Node::factory(iroha::Entity parent, const std::any& sour
 template <typename T>
 void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any& source) {
     constexpr bool clickable = std::same_as<T, Button> || std::same_as<T, IconButton>;
+    constexpr bool console = std::same_as<T, TextConsole>;
     if (!iroha::find_component_definition<Widget<T>>()) {
         Widget<T> behaviors;
         if constexpr (clickable) {
@@ -1086,6 +1165,14 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
                 auto* runtime = self.shared<WidgetRuntime>();
                 if (runtime && !runtime->presenting) {
                     iroha::emit<InputChanged<typename Widget<T>::Value>>(self.entity(), {std::move(value)});
+                }
+            };
+        }
+        if constexpr (console) {
+            behaviors.submit = [](const iroha::Component& self, std::string text) {
+                auto* runtime = self.shared<WidgetRuntime>();
+                if (runtime && !runtime->presenting && !text.empty()) {
+                    iroha::emit<ConsoleSubmitted>(self.entity(), {std::move(text)});
                 }
             };
         }
@@ -1115,6 +1202,20 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             }
         }));
     }
+    if constexpr (console) {
+        widget.entity = entity;
+        runtime.subscriptions.push_back(detail::listen_entity<ConsoleSubmitted>(entity,
+            [entity](const iroha::Event<ConsoleSubmitted>& event) {
+                if (event.emitter != entity) return;
+                if (auto* target = entity.get<TextConsole>()) {
+                    if (target->history && (target->input_history.empty()
+                        || target->input_history.back() != event.data->text)) {
+                        target->input_history.push_back(event.data->text);
+                    }
+                    if (auto handler = target->submit_handler) handler(event.data->text);
+                }
+            }));
+    }
     if constexpr (requires { typename Widget<T>::Value; }) {
         using Value = typename Widget<T>::Value;
         runtime.subscriptions.push_back(detail::listen_entity<InputChanged<Value>>(entity,
@@ -1125,7 +1226,7 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             }));
     }
     runtime.subscriptions.push_back(detail::subscribe_entity<T>(entity, [entity](const StateUpdate<T>&) {
-        if constexpr (clickable) {
+        if constexpr (clickable || console) {
             if (auto* current = iroha::get<T>(entity)) current->entity = entity;
         }
         detail::widget_changed(entity);

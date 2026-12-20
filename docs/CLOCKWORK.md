@@ -83,3 +83,40 @@ iroha::listen<Clicked>(ui_root, [game](const iroha::Event<Clicked>& event) {
 ```
 
 `on_click` and `on_change` remain DSL sugar for local event listeners. They react only to their own widget's events. Interaction Behaviors emit events even without such callbacks; a listener decides whether to commit a proposed input value. Programmatic presentation refreshes suppress interaction emission to prevent feedback.
+
+## TextConsole
+
+TextConsole is a scrollable rich-text output buffer with optional input history and single-line or multiline input. Its output entries and history belong to the live node's `TextConsole` Payload, independent of the renderer.
+
+```cpp
+TextConsole{
+    .node_id = "console",
+    .prompt = "> ",
+    .history = true,
+    .multiline = false,
+}.on_submit(execute_command)
+ .completion(complete_command);
+```
+
+The submission handler receives a `std::string`. It is sugar for the console's `ConsoleSubmitted` event, whose `text` field contains the submitted input. Other entities can listen for this event through the normal Iroha hierarchy. The completion handler takes the current input as a string and returns a `std::vector<std::string>` of complete replacement inputs.
+
+Use the live node to append output from any Behavior or state subscription.
+
+```cpp
+if (auto* console = find_node(root, "console").get<TextConsole>()) {
+    console->print("World initialized.");
+    console->warn("Entity has no World.");
+    console->error("Unknown component type.");
+    console->important("A new session started.");
+    console->note("Connected.");
+    console->markdown("**Welcome** to the console.");
+}
+```
+
+`clear()` empties the output buffer and preserves input history. Output methods trigger a presentation refresh. `submit(text)` triggers the semantic submission Behavior on a live console, and empty submissions are ignored. Submitting does not echo input automatically, so the application can choose its own output style.
+
+For log and event viewers, use `TextConsole{.show_input = false}` to omit the entire input row, including the prompt and Send button. Input history records consecutive identical submissions only once. Each submission still emits its own event.
+
+The Qt realization uses `QTextBrowser` for selectable, styled output and a separate editor for input. It follows appended output while scrolled to the bottom and preserves the position when reading earlier entries. Enter submits single-line input; multiline input uses Enter for newlines and Ctrl+Enter to submit. The Send button works in either mode. Up and Down recall history (Ctrl+Up and Ctrl+Down in multiline mode), and Tab cycles through completion candidates when configured.
+
+The gallery includes a TextConsole that echoes input in note style, watches the entire gallery state, and listens for the demo button's `Clicked` event by matching its node ID. State changes and button clicks are printed in human-readable form.

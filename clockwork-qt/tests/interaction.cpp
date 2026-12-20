@@ -6,8 +6,14 @@
 #include <vector>
 
 #include <QApplication>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSlider>
+#include <QTextBrowser>
 #include <QWidget>
 
 import clockwork.ui;
@@ -69,6 +75,120 @@ void verify_native_interactions() {
     iroha::destroy_tree(root);
 }
 
+void press(QWidget& widget, int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+    QKeyEvent event(QEvent::KeyPress, key, modifiers);
+    QApplication::sendEvent(&widget, &event);
+}
+
+void verify_native_console() {
+    std::vector<std::string> submitted;
+    auto entity = Node{TextConsole{.prompt = "> ", .placeholder = "Command"}
+        .on_submit([&](std::string value) { submitted.push_back(std::move(value)); })
+        .completion([](const std::string& value) {
+            return std::vector<std::string>{value + " one", value + " two"};
+        })}.create();
+    auto* console = entity.get<TextConsole>();
+    console->print("<b>literal</b>");
+    console->markdown("**bold**");
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(entity);
+        window.resize(450, 260);
+        window.show();
+        QApplication::processEvents();
+        auto* output = window.findChild<QTextBrowser*>();
+        auto* editor = window.findChild<QLineEdit*>();
+        check(output && editor, "Native console controls missing");
+        check(output->toPlainText().contains("<b>literal</b>") && output->toPlainText().contains("bold")
+            && !output->toPlainText().contains("**bold**"), "Console did not distinguish plain and Markdown output");
+        auto bold = output->document()->find("bold");
+        check(!bold.isNull() && bold.charFormat().fontWeight() >= QFont::Bold, "Markdown formatting was lost");
+        console->warn("warning");
+        console->error("error");
+        console->note("note");
+        check(output->toPlainText().contains("warning\nerror\nnote"), "Appended output not rendered");
+        check(output->document()->find("warning").charFormat().foreground() !=
+            output->document()->find("error").charFormat().foreground(), "Console warning and error styles were lost");
+        editor->setText("first");
+        press(*editor, Qt::Key_Return);
+        editor->setText("second");
+        press(*editor, Qt::Key_Return);
+        editor->setText("second");
+        press(*editor, Qt::Key_Return);
+        check(editor->text().isEmpty() && submitted == std::vector<std::string>{"first", "second", "second"},
+            "Console single-line submit failed");
+        editor->setText("draft");
+        press(*editor, Qt::Key_Up);
+        check(editor->text() == "second", "History did not retrieve latest input");
+        press(*editor, Qt::Key_Up);
+        check(editor->text() == "first", "History did not retrieve older input");
+        press(*editor, Qt::Key_Down);
+        press(*editor, Qt::Key_Down);
+        check(editor->text() == "draft", "History did not restore the draft");
+        editor->setText("complete");
+        press(*editor, Qt::Key_Tab);
+        check(editor->text() == "complete one", "Tab completion failed");
+        press(*editor, Qt::Key_Tab);
+        check(editor->text() == "complete two", "Tab completion did not cycle");
+        console->clear();
+        check(output->toPlainText().isEmpty() && editor->text() == "complete two", "Clear changed input or left output");
+        for (int i = 0; i < 50; ++i) console->print("line " + std::to_string(i));
+        check(output->verticalScrollBar()->maximum() > 0
+            && output->verticalScrollBar()->value() == output->verticalScrollBar()->maximum(),
+            "Console did not follow appended output");
+        output->verticalScrollBar()->setValue(0);
+        console->print("another line");
+        check(output->verticalScrollBar()->value() == 0, "Console interrupted scrollback");
+    }
+    entity.destroy_tree();
+
+    auto chat = Node{TextConsole{.history = false, .multiline = true}
+        .on_submit([&](std::string value) { submitted.push_back(std::move(value)); })}.create();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(chat);
+        auto* editor = window.findChild<QPlainTextEdit*>();
+        auto* send = window.findChild<QPushButton*>();
+        check(editor && send, "Native multiline console controls missing");
+        editor->setPlainText("hello");
+        editor->moveCursor(QTextCursor::End);
+        press(*editor, Qt::Key_Return);
+        editor->insertPlainText("world");
+        check(editor->toPlainText() == "hello\nworld" && submitted.size() == 3,
+            "Multiline Return unexpectedly submitted");
+        press(*editor, Qt::Key_Return, Qt::ControlModifier);
+        check(submitted.back() == "hello\nworld" && editor->toPlainText().isEmpty(), "Multiline submit failed");
+        editor->setPlainText("send button");
+        send->click();
+        check(submitted.back() == "send button" && chat.get<TextConsole>()->input_history.empty(),
+            "Send button or disabled history failed");
+    }
+    chat.destroy_tree();
+}
+
+void verify_output_only_console() {
+    for (bool multiline : {false, true}) {
+        auto entity = Node{TextConsole{.prompt = "> ", .multiline = multiline, .show_input = false}}.create();
+        auto* console = entity.get<TextConsole>();
+        {
+            QWidget window;
+            clockwork::qt::Host host(window);
+            host.set_root(entity);
+            auto* output = window.findChild<QTextBrowser*>();
+            check(output && !window.findChild<QLineEdit*>() && !window.findChild<QPlainTextEdit*>()
+                && !window.findChild<QPushButton*>() && !window.findChild<QLabel*>(),
+                "Output-only console retained input controls");
+            console->print("Log message");
+            check(output->toPlainText() == "Log message", "Output-only console did not append a log");
+            console->clear();
+            check(output->toPlainText().isEmpty(), "Output-only console did not clear its log");
+        }
+        entity.destroy_tree();
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -76,6 +196,8 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     try {
         verify_native_interactions();
+        verify_native_console();
+        verify_output_only_console();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
