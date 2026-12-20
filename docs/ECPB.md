@@ -125,6 +125,8 @@ The `entity.add<C>()` overload creates a Component of registered type `C` and re
 
 Given an entity handle, you can retrieve one of its existing components with `entity.component<Greeter>()`. This returns a pointer to the instance, or `nullptr` if it is absent.
 
+Use `clone_tree(source, parent)` to instantiate a template hierarchy in the parent's World. Copy-constructible shared payloads are copied by value, and descendant entities receive fresh identities. Components are initialized with fresh owned data; observers and parent/child links are rebuilt. Entity handles stored inside user payloads retain their values. Cloning a World or cloning into the source subtree is rejected.
+
 ## 4. Observe payload changes
 
 ```cpp
@@ -388,6 +390,8 @@ auto half_past_id = ticker(world, hours{1}, minutes{30}, [](const Event<Tick>& e
 
 `ticker()` creates or reuses the ticker identified by its resolution and offset, registers the supplied Behavior for its events, and returns its unique `TickerId`. Several Behaviors may subscribe to the same ticker without creating duplicate schedules. Use `create_ticker()` to establish a schedule without a handler and `listen<Tick>()` to observe its general events. Every tick carries its ID and exact elapsed deadline, and can propagate through the Entity hierarchy.
 
+Each call to `create_ticker()` acquires the schedule. Pair it with `release_ticker(clock, id)` when its owner no longer needs the ticker. Shared schedules are removed only after their last acquisition is released. Convenience `ticker()` listeners retain their acquisition until the clock is destroyed.
+
 ### Alarms and timers
 
 An alarm runs its Behavior once at an elapsed world deadline or at a world timestamp if an epoch has been configured. A timer is an alarm relative to the current elapsed time. Alarm Behaviors may accept the elapsed deadline or take no arguments.
@@ -475,7 +479,8 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `now(entity)`, `timestamp(entity)` | Read elapsed world time or its optional epoch-based timestamp |
 | `set_time_scale(entity, scale)`, `set_paused(entity, paused)` | Control how wall time advances world time |
 | `set_epoch(entity, epoch)` | Set or remove the WorldClock's reference timestamp |
-| `create_ticker(entity, resolution, offset)` | Create or reuse a recurring ticker |
+| `create_ticker(entity, resolution, offset)` | Acquire a recurring ticker |
+| `release_ticker(entity, id)` | Release a ticker acquisition |
 | `ticker(entity, resolution, offset, behavior)` | Create or reuse a ticker and subscribe a Behavior; offset defaults to zero |
 | `alarm(entity, deadline, behavior)` | Schedule a one-shot Behavior |
 | `timer(entity, delay, behavior)` | Schedule a one-shot Behavior relative to now |

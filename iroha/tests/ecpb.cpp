@@ -702,6 +702,28 @@ void world_clock_time_and_tickers() {
     destroy_entity(clock);
 }
 
+void releasable_tickers() {
+    const auto world = World::create();
+    const auto first = create_ticker(world, std::chrono::seconds{1});
+    const auto second = create_ticker(world, std::chrono::seconds{1});
+    check(first == second, "Matching ticker acquisitions must share a schedule");
+    unsigned ticks = 0;
+    world.listen<Tick>([&](const Event<Tick>& event) {
+        if (event.data->id == first) ++ticks;
+    });
+    check(release_ticker(world, first), "Could not release the first ticker acquisition");
+    advance_clock(world, std::chrono::seconds{1});
+    check(ticks == 1, "Releasing one acquisition removed a shared ticker");
+    check(release_ticker(world, second), "Could not release the last ticker acquisition");
+    advance_clock(world, std::chrono::seconds{2});
+    check(ticks == 1 && !release_ticker(world, second), "Released ticker still ran");
+
+    const auto replacement = create_ticker(world, std::chrono::seconds{1});
+    check(replacement != first, "Recreated ticker reused its dead identity");
+    check(release_ticker(world, replacement), "Could not release the recreated ticker");
+    world.destroy_tree();
+}
+
 void world_clock_alarms_and_ordering() {
     using namespace std::chrono;
     Entity clock = create_entity();
@@ -966,6 +988,38 @@ void entity_registries() {
     other_player.destroy();
 }
 
+void clone_templates() {
+    struct TemplateMarker {};
+    struct TemplateData { std::string text; };
+    define(ComponentDefinition<TemplateMarker>{
+        .shared = {require_payload<TemplateData>()},
+        .owned = {require_payload<Owned>([] { return std::make_unique<Owned>(42); })},
+    });
+
+    const auto world = World::create();
+    const auto source = Entity::create(world);
+    source.set_parent(world, false);
+    source.add(TemplateData{"original"});
+    source.add<TemplateMarker>().get<Owned>()->value = 99;
+    const auto child = Entity::create(world);
+    child.set_parent(source, false);
+    child.add(TemplateData{"child"});
+
+    const auto copy = clone_tree(source, world);
+    check(copy != source && copy.world() == world, "Clone lost independent identity or world");
+    check(copy.component<TemplateMarker>() && copy.component<TemplateMarker>()->get<Owned>()->value == 42,
+          "Clone did not recreate component-owned runtime data");
+    check(copy.get<TemplateData>()->text == "original", "Clone lost shared data");
+    copy.get<TemplateData>()->text = "changed";
+    check(source.get<TemplateData>()->text == "original", "Clone shared its source payload");
+    const auto descendants = copy.get<Children>()->entities;
+    check(descendants.size() == 1 && descendants.front() != child &&
+          descendants.front().get<TemplateData>()->text == "child", "Clone did not copy descendants");
+    expect_throw<std::invalid_argument>([&] { (void)clone_tree(source, child); });
+
+    world.destroy_tree();
+}
+
 }
 
 int main() {
@@ -982,11 +1036,13 @@ int main() {
         change_aware_updates();
         factories();
         world_clock_time_and_tickers();
+        releasable_tickers();
         world_clock_alarms_and_ordering();
         world_clock_lifecycle();
         independent_world_clocks();
         worlds();
         entity_registries();
+        clone_templates();
         handles();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {

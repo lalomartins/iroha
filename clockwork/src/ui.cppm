@@ -400,6 +400,10 @@ struct MountState {
 export namespace clockwork::ui {
 
 struct WidgetRuntime {
+    WidgetRuntime() = default;
+    WidgetRuntime(const WidgetRuntime&) = delete;
+    WidgetRuntime& operator=(const WidgetRuntime&) = delete;
+
     std::any source;
     std::vector<Subscription> subscriptions;
     bool presenting = false;

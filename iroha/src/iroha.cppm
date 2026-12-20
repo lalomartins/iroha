@@ -154,18 +154,31 @@ private:
 
 class RequiredPayload {
 public:
+    using Copier = std::shared_ptr<void>(*)(const void*);
+
+    template <typename T>
+    static std::shared_ptr<void> copy(const void* value) {
+        if constexpr (std::copy_constructible<T>) {
+            return std::make_shared<T>(*static_cast<const T*>(value));
+        } else {
+            throw std::logic_error("Payload cannot be copied");
+        }
+    }
+
     template <typename T>
     RequiredPayload(std::in_place_type_t<T>, std::function<std::unique_ptr<T>()> factory)
         : type_(typeid(T)), construct_([factory = std::move(factory)] {
             return std::shared_ptr<T>(factory());
-        }) {}
+        }), copier_(&copy<T>) {}
 
     std::type_index type() const { return type_; }
     std::shared_ptr<void> construct() const { return construct_(); }
+    Copier copier() const { return copier_; }
 
 private:
     std::type_index type_;
     std::function<std::shared_ptr<void>()> construct_;
+    Copier copier_;
 };
 
 template <typename T>
@@ -287,6 +300,7 @@ struct WorldClock {
     Behavior<void(const Component&, bool)> set_paused;
     Behavior<void(const Component&, std::optional<WorldTimestamp>)> set_epoch;
     Behavior<TickerId(const Component&, WorldTime, WorldTime)> create_ticker;
+    Behavior<bool(const Component&, TickerId)> release_ticker;
     Behavior<void(const Component&, WorldTime, AlarmBehavior)> alarm;
 };
 
@@ -382,6 +396,7 @@ std::uint64_t allocate_id(std::atomic<std::uint64_t>& next_id, const char* exhau
 using PayloadKey = std::pair<Entity, std::optional<ComponentId>>;
 using PayloadTable = std::map<PayloadKey, std::shared_ptr<void>>;
 std::map<std::type_index, PayloadTable> payloads;
+std::map<std::type_index, RequiredPayload::Copier> payload_copiers;
 
 struct Definition {
     std::shared_ptr<const void> definition;
@@ -431,8 +446,9 @@ void* create_shared_payload(Entity entity, std::type_index type,
     return result;
 }
 
-void register_payload(std::type_index type) {
+void register_payload(std::type_index type, RequiredPayload::Copier copier) {
     payloads.try_emplace(type);
+    payload_copiers.try_emplace(type, copier);
 }
 
 bool is_payload_registered(std::type_index type) {
@@ -453,7 +469,7 @@ void register_definition(std::type_index type, Definition definition) {
     }
     for (const auto* requirements : {definition.shared, definition.owned}) {
         for (const auto& requirement : *requirements) {
-            register_payload(requirement.type());
+            register_payload(requirement.type(), requirement.copier());
         }
     }
     definitions.emplace(type, std::move(definition));
@@ -707,6 +723,7 @@ bool destroy_entity(Entity entity) {
 
 template <typename T, typename... Args>
 T& create_payload(Entity entity, Args&&... args) {
+    detail::register_payload(typeid(T), &RequiredPayload::copy<T>);
     return *static_cast<T*>(detail::create_shared_payload(entity, typeid(T), [&] {
         return std::shared_ptr<T>(new T(std::forward<Args>(args)...));
     }));
@@ -719,7 +736,7 @@ std::remove_cvref_t<T>& Entity::add(T&& payload) const {
 
 template <typename T>
 void register_payload() {
-    detail::register_payload(typeid(T));
+    detail::register_payload(typeid(T), &RequiredPayload::copy<T>);
 }
 
 template <typename T>
@@ -872,6 +889,54 @@ bool destroy_tree(Entity root) {
         }
     }
     return destroy_entity(root);
+}
+
+// Clone a template's hierarchy and shared data. Component-owned runtime data is
+// initialized by the copied components; observers and hierarchy links are rebuilt.
+[[nodiscard]] Entity clone_tree(Entity source, Entity parent) {
+    detail::require_alive(source);
+    detail::require_alive(parent);
+    if (source.component<World>()) throw std::invalid_argument("Cannot clone a World");
+    for (auto ancestor = std::optional<Entity>{parent}; ancestor;) {
+        if (*ancestor == source) throw std::invalid_argument("Cannot clone into the source hierarchy");
+        const auto* link = ancestor->get<Parent>();
+        ancestor = link ? link->entity : std::nullopt;
+    }
+
+    const auto world = parent.component<World>() ? parent : parent.world();
+    const auto copy = Entity::create(world);
+    try {
+        copy.set_parent(parent, false);
+        for (auto& [type, table] : detail::payloads) {
+            if (type == typeid(Parent) || type == typeid(Children) ||
+                type == typeid(WorldRef) || type == typeid(Observers)) continue;
+            auto entry = table.find({source, std::nullopt});
+            if (entry != table.end()) {
+                auto value = detail::payload_copiers.at(type)(entry->second.get());
+                table.emplace(detail::PayloadKey{copy, std::nullopt}, std::move(value));
+            }
+        }
+
+        std::vector<std::type_index> types;
+        for (const auto& [key, instance] : detail::components) {
+            if (key.first == source && key.second != typeid(ChildOf) && key.second != typeid(Observable)) {
+                types.push_back(key.second);
+            }
+        }
+        for (auto type : types) detail::create_component(copy, type);
+
+        if (const auto* children = source.get<Children>()) {
+            // Snapshot before creating the independent descendants.
+            const auto descendants = children->entities;
+            for (auto child : descendants) {
+                (void)clone_tree(child, copy);
+            }
+        }
+        return copy;
+    } catch (...) {
+        copy.destroy_tree();
+        throw;
+    }
 }
 
 // The same construction behavior can populate a new or existing entity.
@@ -1129,6 +1194,7 @@ struct ClockTicker {
     WorldTime resolution;
     WorldTime offset;
     double occurrence;
+    std::size_t references = 1;
 };
 
 struct ClockDeadline {
@@ -1181,9 +1247,13 @@ TickerId create_clock_ticker(const Component& self, WorldTime resolution, WorldT
     }
     auto& schedule = *self.get<ClockSchedule>();
     auto elapsed = self.get<WorldClockState>()->elapsed;
-    for (const auto& entry : schedule.deadlines) {
+    for (auto& entry : schedule.deadlines) {
         if (auto* ticker = std::get_if<ClockTicker>(&entry.action);
             ticker && ticker->resolution == resolution && ticker->offset == offset) {
+            if (ticker->references == std::numeric_limits<std::size_t>::max()) {
+                throw std::overflow_error("Ticker references exhausted");
+            }
+            ++ticker->references;
             return ticker->id;
         }
     }
@@ -1202,6 +1272,17 @@ TickerId create_clock_ticker(const Component& self, WorldTime resolution, WorldT
     }
     schedule.deadlines.push_back({deadline, ticker});
     return ticker.id;
+}
+
+bool release_clock_ticker(const Component& self, TickerId id) {
+    auto& deadlines = self.get<ClockSchedule>()->deadlines;
+    const auto entry = std::ranges::find_if(deadlines, [id](const auto& deadline) {
+        const auto* ticker = std::get_if<ClockTicker>(&deadline.action);
+        return ticker && ticker->id == id;
+    });
+    if (entry == deadlines.end()) return false;
+    if (--std::get<ClockTicker>(entry->action).references == 0) deadlines.erase(entry);
+    return true;
 }
 
 void schedule_clock_alarm(const Component& self, WorldTime deadline, AlarmBehavior handler) {
@@ -1356,6 +1437,10 @@ TickerId create_ticker(detail::ClockSource auto const& clock, WorldTime resoluti
     return component_behaviors<WorldClock>().create_ticker(detail::world_clock(clock), resolution, offset);
 }
 
+bool release_ticker(detail::ClockSource auto const& clock, TickerId id) {
+    return component_behaviors<WorldClock>().release_ticker(detail::world_clock(clock), id);
+}
+
 TickerId ticker(detail::ClockSource auto const& clock, WorldTime resolution, WorldTime offset,
                 Behavior<void(const Event<Tick>&)> handler) {
     if (!handler) throw std::invalid_argument("Ticker needs a Behavior");
@@ -1363,13 +1448,15 @@ TickerId ticker(detail::ClockSource auto const& clock, WorldTime resolution, Wor
     const auto entity = instance.entity();
     auto id = component_behaviors<WorldClock>().create_ticker(instance, resolution, offset);
     auto& schedule = *instance.template get<detail::ClockSchedule>();
-    auto observer = listen<Tick>(entity, [entity, id, handler = std::move(handler)](const Event<Tick>& event) {
-        if (event.emitter == entity && event.data->id == id) handler(event);
-    });
+    ObserverId observer = 0;
     try {
+        observer = listen<Tick>(entity, [entity, id, handler = std::move(handler)](const Event<Tick>& event) {
+            if (event.emitter == entity && event.data->id == id) handler(event);
+        });
         schedule.subscriptions.push_back(observer);
     } catch (...) {
-        unobserve(entity, observer);
+        if (observer) unobserve(entity, observer);
+        release_ticker(clock, id);
         throw;
     }
     return id;
@@ -1458,6 +1545,7 @@ const bool builtins_registered = [] {
                 self.get<WorldClockState>()->epoch = epoch;
             },
             .create_ticker = create_clock_ticker,
+            .release_ticker = release_clock_ticker,
             .alarm = schedule_clock_alarm
         },
         .owned = {require_payload<WorldClockState>(), require_payload<ClockSchedule>()},
