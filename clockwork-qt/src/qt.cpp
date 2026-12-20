@@ -153,6 +153,9 @@ Rendered render_table(const Table& table, const RadioGroupView& group) {
         auto width = cell.widget->sizeHint().width();
         if (auto* label = qobject_cast<QLabel*>(cell.widget.get())) {
             width = std::max(width, std::min(420, label->fontMetrics().horizontalAdvance(label->text()) + 12));
+        } else if (cell.widget->layout()) {
+            // Composite cells need room for their controls and adjacent labels.
+            width = std::max(width, cell.widget->minimumSizeHint().width()) + 24;
         }
         widths[index % columns] = std::max(widths[index % columns], width);
         widget->setCellWidget(static_cast<int>(index / columns), static_cast<int>(index % columns), cell.widget.release());

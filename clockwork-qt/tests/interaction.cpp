@@ -192,19 +192,26 @@ void verify_output_only_console() {
 
 void verify_table() {
     int clicks = 0;
-    auto root = Node{Table{.headers = {"Name", "Action"}, .children = {
+    auto root = Node{Table{.headers = {"Name", "Description", "Quantity", "Action"}, .children = {
         Text{.node_id = "cell", .text = "Apple"},
+        Text{.text = "A small ripe apple with red and green skin."},
+        Row{.children = {Input<int>{.value = 3, .min = 1, .max = 12}, Text{.text = "/12"}}},
         Button{.text = "Use", .on_click = [&] { ++clicks; }},
     }}}.create();
     {
         QWidget window;
         clockwork::qt::Host host(window);
         host.set_root(root);
+        window.resize(640, 240);
+        window.show();
+        QApplication::processEvents();
         auto* table = window.findChild<QTableWidget*>();
-        check(table && table->rowCount() == 1 && table->columnCount() == 2, "Table dimensions incorrect");
+        check(table && table->rowCount() == 1 && table->columnCount() == 4, "Table dimensions incorrect");
         check(table->horizontalHeaderItem(0)->text() == "Name", "Table header missing");
         auto* label = qobject_cast<QLabel*>(table->cellWidget(0, 0));
-        auto* button = qobject_cast<QPushButton*>(table->cellWidget(0, 1));
+        auto* button = qobject_cast<QPushButton*>(table->cellWidget(0, 3));
+        auto* total = table->cellWidget(0, 2)->findChild<QLabel*>();
+        check(total && total->width() >= total->fontMetrics().horizontalAdvance(total->text()), "Compound table cell clipped its label");
         check(label && button && label->text() == "Apple", "Table cells missing");
         button->click();
         check(clicks == 1, "Table cell button did not activate");
