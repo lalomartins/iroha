@@ -550,6 +550,13 @@ using Row = Sequence<SequenceDirection::horizontal>;
 using Column = Sequence<SequenceDirection::vertical>;
 using Stack = Sequence<SequenceDirection::zindex>;
 
+struct Table : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    std::vector<std::string> headers;
+    // Cells in row-major order, one child per column of each row.
+    std::vector<Component> children;
+};
+
 enum class SimpleTextStyle {
     normal, strong, emphasized, title, header1, header2, header3, caption, fineprint,
 };

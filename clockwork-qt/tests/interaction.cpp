@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSlider>
+#include <QTableWidget>
 #include <QTextBrowser>
 #include <QWidget>
 
@@ -189,6 +190,30 @@ void verify_output_only_console() {
     }
 }
 
+void verify_table() {
+    int clicks = 0;
+    auto root = Node{Table{.headers = {"Name", "Action"}, .children = {
+        Text{.node_id = "cell", .text = "Apple"},
+        Button{.text = "Use", .on_click = [&] { ++clicks; }},
+    }}}.create();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(root);
+        auto* table = window.findChild<QTableWidget*>();
+        check(table && table->rowCount() == 1 && table->columnCount() == 2, "Table dimensions incorrect");
+        check(table->horizontalHeaderItem(0)->text() == "Name", "Table header missing");
+        auto* label = qobject_cast<QLabel*>(table->cellWidget(0, 0));
+        auto* button = qobject_cast<QPushButton*>(table->cellWidget(0, 1));
+        check(label && button && label->text() == "Apple", "Table cells missing");
+        button->click();
+        check(clicks == 1, "Table cell button did not activate");
+        find_node(root, "cell").update<Text>([](Text& text) { text.set_text("Pear"); });
+        check(label->text() == "Pear", "Table cell did not refresh");
+    }
+    root.destroy_tree();
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -198,6 +223,7 @@ int main(int argc, char** argv) {
         verify_native_interactions();
         verify_native_console();
         verify_output_only_console();
+        verify_table();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

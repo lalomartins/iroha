@@ -51,6 +51,17 @@ A Composite can declare its own `node_id`, or an individual use can override it 
 
 The live `NodeId` Payload is the source of truth. Lookup follows the current Iroha hierarchy and Payloads, so it reflects Slot changes, destruction, and renaming through `iroha::set<NodeId>()`.
 
+## Tables
+
+`Table` lays out Clockwork nodes in cells under a list of column headers. Supply one child per column in each row, in row-major order. Cells can contain interactive nodes such as buttons as well as text. For changing row counts, rebuild the table in a `Slot` while binding cell values to their sources normally.
+
+```cpp
+Table{.headers = {"Item", "Action"}, .children = {
+    Text{.text = "Apple"}, Button{.text = "Use"},
+    Text{.text = "Waterskin"}, Button{.text = "Use"},
+}};
+```
+
 ## Observable state and bindings
 
 The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:

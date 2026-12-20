@@ -1,6 +1,7 @@
 module;
 
 #include <any>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -16,6 +17,7 @@ module;
 #include <QEvent>
 #include <QFont>
 #include <QFrame>
+#include <QHeaderView>
 #include <QLabel>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -30,6 +32,7 @@ module;
 #include <QStackedLayout>
 #include <QStyle>
 #include <QStyleOption>
+#include <QTableWidget>
 #include <QString>
 #include <QTextBrowser>
 #include <QTextCursor>
@@ -124,6 +127,47 @@ Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
         for (const auto& child : refresh) {
             child();
         }
+    }};
+}
+
+Rendered render_table(const Table& table, const RadioGroupView& group) {
+    const auto columns = table.headers.size();
+    if (columns == 0 ? !table.children.empty() : table.children.size() % columns != 0) {
+        throw std::invalid_argument("Clockwork table requires a cell for every column in each row");
+    }
+    auto widget = std::make_unique<QTableWidget>();
+    widget->setColumnCount(static_cast<int>(columns));
+    widget->setRowCount(columns ? static_cast<int>(table.children.size() / columns) : 0);
+    QStringList headers;
+    for (const auto& header : table.headers) headers.append(QString::fromStdString(header));
+    widget->setHorizontalHeaderLabels(headers);
+    widget->verticalHeader()->hide();
+    widget->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    widget->setSelectionMode(QAbstractItemView::NoSelection);
+    widget->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    std::vector<int> widths;
+    for (const auto& header : headers) widths.push_back(widget->fontMetrics().horizontalAdvance(header) + 20);
+    std::vector<std::function<void()>> refresh;
+    for (std::size_t index = 0; index < table.children.size(); ++index) {
+        auto cell = render(table.children[index], group);
+        auto width = cell.widget->sizeHint().width();
+        if (auto* label = qobject_cast<QLabel*>(cell.widget.get())) {
+            width = std::max(width, std::min(420, label->fontMetrics().horizontalAdvance(label->text()) + 12));
+        }
+        widths[index % columns] = std::max(widths[index % columns], width);
+        widget->setCellWidget(static_cast<int>(index / columns), static_cast<int>(index % columns), cell.widget.release());
+        refresh.push_back(std::move(cell.refresh));
+    }
+    for (std::size_t column = 0; column < widths.size(); ++column) {
+        widget->setColumnWidth(static_cast<int>(column), widths[column]);
+    }
+    if (!widths.empty()) {
+        const auto widest = std::max_element(widths.begin(), widths.end()) - widths.begin();
+        widget->horizontalHeader()->setSectionResizeMode(static_cast<int>(widest), QHeaderView::Stretch);
+    }
+    widget->resizeRowsToContents();
+    return {std::move(widget), [refresh = std::move(refresh)] {
+        for (const auto& cell : refresh) cell();
     }};
 }
 
@@ -545,6 +589,9 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
     }
     if (component.get_if<Stack>()) {
         return render_stack(entity, group);
+    }
+    if (const auto* table = component.get_if<Table>()) {
+        return render_table(*table, group);
     }
     if (component.get_if<Slot>()) {
         return render_slot(entity, group);
