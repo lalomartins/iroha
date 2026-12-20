@@ -274,7 +274,7 @@ child.emit_state(Name{"new name"});
 
 `set_parent` creates any missing hierarchy components and updates both sides of the relationship. `child.get<Parent>()->entity` is the optional parent identity, and `parent.get<Children>()->entities` contains the child identities. Reparenting removes the previous link, and cyclic relationships are rejected. Use `child.clear_parent()` to detach an entity.
 
-On emission, the first receiver is the emitter itself. After all local observers run, Iroha follows its `Parent` link when `propagate` is true (the default). Each subsequent receiver handles the same event snapshots before propagation continues to its own parent. Use `child.set_parent(parent, false)` to disable propagation along that link.
+On emission, the first receiver is the emitter itself. After all local observers run, Iroha follows its `Parent` link when `propagate` is true (the default). Each subsequent receiver handles the same event snapshots before propagation continues to its own parent. An observer may call `event.stop_propagation()` to stop that emission from reaching subsequent ancestors. Other observers on the current receiver still run. Use `child.set_parent(parent, false)` to disable propagation along that link.
 
 Destroying an entity detaches it from its parent and its children, which remain live entities. Hierarchy links belong to their entities because their payloads are shared. Manage link changes through `child.set_parent()` and `child.clear_parent()` so both payloads remain consistent.
 

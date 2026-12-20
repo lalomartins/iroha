@@ -2,6 +2,7 @@ module;
 
 #include <any>
 #include <concepts>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -298,6 +299,24 @@ struct NodeId {
 
 struct Clicked {};
 
+enum class InputDeviceType { pointer, keyboard };
+enum class InputAction { on, off, move };
+enum class PointerButton : std::uint32_t { left = 1, right = 2, middle = 4, back = 8, forward = 16 };
+enum class KeyboardModifier : std::uint32_t { shift = 1, control = 2, alt = 4, meta = 8, keypad = 16 };
+
+struct InputEvent {
+    InputDeviceType device_type = InputDeviceType::pointer;
+    double x = 0, y = 0, z = 0;
+    InputAction action = InputAction::move;
+    std::uint32_t buttons = 0;
+    std::uint32_t button = 0; // Button that changed, zero for movement or keyboard events.
+    std::uint32_t modifiers = 0;
+    std::string keysym;
+    std::uint32_t keycode = 0;
+    bool text_input = false; // The native keyboard target is a text editor, including inside a composite widget.
+    bool repeat = false;
+};
+
 template <typename T>
 struct InputChanged {
     T value;
@@ -539,6 +558,7 @@ enum class SequenceDirection { horizontal, vertical, zindex };
 template <SequenceDirection Direction = SequenceDirection::horizontal>
 struct Sequence : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    bool visible = true;
     std::vector<Component> children;
     ComponentSubscriptions<Sequence> subscriptions;
     static constexpr SequenceDirection direction = Direction;

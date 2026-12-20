@@ -11,8 +11,10 @@ module;
 #include <vector>
 
 #include <QBoxLayout>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
+#include <QCursor>
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFont>
@@ -20,8 +22,11 @@ module;
 #include <QHeaderView>
 #include <QLabel>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
@@ -38,7 +43,9 @@ module;
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
+#include <QTimer>
 #include <QToolButton>
+#include <QVariant>
 #include <QWidget>
 
 module clockwork.qt;
@@ -49,6 +56,122 @@ namespace clockwork::qt {
 namespace {
 
 using namespace clockwork::ui;
+
+constexpr auto node_property = "clockworkEntity";
+
+std::uint32_t modifiers(Qt::KeyboardModifiers flags) {
+    std::uint32_t result = 0;
+    if (flags.testFlag(Qt::ShiftModifier)) result |= static_cast<std::uint32_t>(KeyboardModifier::shift);
+    if (flags.testFlag(Qt::ControlModifier)) result |= static_cast<std::uint32_t>(KeyboardModifier::control);
+    if (flags.testFlag(Qt::AltModifier)) result |= static_cast<std::uint32_t>(KeyboardModifier::alt);
+    if (flags.testFlag(Qt::MetaModifier)) result |= static_cast<std::uint32_t>(KeyboardModifier::meta);
+    if (flags.testFlag(Qt::KeypadModifier)) result |= static_cast<std::uint32_t>(KeyboardModifier::keypad);
+    return result;
+}
+
+std::string keysym(const QKeyEvent& key) {
+    switch (key.key()) {
+    case Qt::Key_Escape: return "Escape";
+    case Qt::Key_Return: case Qt::Key_Enter: return "Enter";
+    case Qt::Key_Tab: case Qt::Key_Backtab: return "Tab";
+    case Qt::Key_Left: return "ArrowLeft";
+    case Qt::Key_Right: return "ArrowRight";
+    case Qt::Key_Up: return "ArrowUp";
+    case Qt::Key_Down: return "ArrowDown";
+    case Qt::Key_Control: return "Control";
+    case Qt::Key_Shift: return "Shift";
+    case Qt::Key_Alt: return "Alt";
+    case Qt::Key_Meta: return "Meta";
+    default: break;
+    }
+    if (!key.text().isEmpty() && key.text().front().isPrint()) return key.text().toStdString();
+    if (key.key() >= Qt::Key_Space && key.key() <= 0x10ffff) {
+        const auto code = static_cast<char32_t>(key.key());
+        auto symbol = QString::fromUcs4(&code, 1);
+        if (!key.modifiers().testFlag(Qt::ShiftModifier)) symbol = symbol.toLower();
+        return symbol.toStdString();
+    }
+    return QKeySequence(key.key()).toString(QKeySequence::PortableText).toStdString();
+}
+
+class InputRouter final : public QObject {
+public:
+    InputRouter(QWidget& window, std::function<iroha::Entity()> root)
+        : window_(&window), root_(std::move(root)) {
+        clear_target_.setSingleShot(true);
+        QObject::connect(&clear_target_, &QTimer::timeout, this, [this] { last_target_.clear(); });
+        qApp->installEventFilter(this);
+    }
+    ~InputRouter() override { qApp->removeEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (!widget || (widget != window_ && !window_->isAncestorOf(widget))) return false;
+        const auto type = event->type();
+        const bool keyboard = type == QEvent::KeyPress || type == QEvent::KeyRelease;
+        const bool pointer = type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
+            || type == QEvent::MouseButtonDblClick || type == QEvent::MouseMove;
+        if (!keyboard && !pointer) return false;
+        auto* native = static_cast<QInputEvent*>(event);
+        const auto global = pointer ? static_cast<QMouseEvent*>(event)->globalPosition() : QPointF(QCursor::pos());
+        // Qt may deliver an ignored event to ancestors; Clockwork already bubbles it.
+        if (last_target_ && widget->isAncestorOf(last_target_) && widget != last_target_ && type == last_type_
+            && native->timestamp() == last_timestamp_ && (keyboard ? event == last_event_ : global == last_position_)) return false;
+        last_target_ = widget;
+        last_event_ = event;
+        last_type_ = type;
+        last_timestamp_ = native->timestamp();
+        last_position_ = global;
+        clear_target_.start(0);
+
+        auto emitter = root_();
+        for (auto* target = widget; target != window_; target = target->parentWidget()) {
+            const auto value = target->property(node_property);
+            if (value.isValid()) {
+                emitter = iroha::Entity{value.toUInt()};
+                break;
+            }
+        }
+        if (!emitter.is_alive()) return false;
+        const auto position = window_->mapFromGlobal(global);
+        InputEvent input{.device_type = keyboard ? InputDeviceType::keyboard : InputDeviceType::pointer,
+            .x = position.x(), .y = position.y(), .z = 0,
+            .action = (type == QEvent::KeyRelease || type == QEvent::MouseButtonRelease) ? InputAction::off
+                : type == QEvent::MouseMove ? InputAction::move : InputAction::on,
+            .modifiers = modifiers(native->modifiers())};
+        if (keyboard) {
+            const auto& key = *static_cast<QKeyEvent*>(event);
+            input.buttons = static_cast<std::uint32_t>(QApplication::mouseButtons().toInt());
+            input.keysym = keysym(key);
+            input.keycode = key.nativeScanCode();
+            input.repeat = key.isAutoRepeat();
+            for (auto* target = widget; target && target != window_; target = target->parentWidget()) {
+                if (qobject_cast<QLineEdit*>(target) || qobject_cast<QPlainTextEdit*>(target) || qobject_cast<QAbstractSpinBox*>(target)) {
+                    input.text_input = true;
+                    break;
+                }
+            }
+        } else {
+            const auto& mouse = *static_cast<QMouseEvent*>(event);
+            input.buttons = static_cast<std::uint32_t>(mouse.buttons().toInt());
+            input.button = static_cast<std::uint32_t>(mouse.button());
+        }
+        const QPointer<QWidget> guard(widget);
+        emitter.emit(std::move(input));
+        return guard.isNull();
+    }
+
+private:
+    QWidget* window_;
+    std::function<iroha::Entity()> root_;
+    QPointer<QWidget> last_target_;
+    QEvent* last_event_ = nullptr;
+    QEvent::Type last_type_ = QEvent::None;
+    quint64 last_timestamp_ = 0;
+    QPointF last_position_;
+    QTimer clear_target_;
+};
 
 struct Rendered {
     std::unique_ptr<QWidget> widget;
@@ -128,6 +251,21 @@ Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
             child();
         }
     }};
+}
+
+template <typename Sequence>
+Rendered sequence_visibility(iroha::Entity entity, Rendered rendered) {
+    const auto visible = entity.get<Sequence>()->visible;
+    if (!visible) rendered.widget->hide();
+    auto refresh = [entity, widget = rendered.widget.get(), previous = visible, children = std::move(rendered.refresh)]() mutable {
+        const auto next = entity.get<Sequence>()->visible;
+        if (next != previous) {
+            widget->setVisible(next);
+            previous = next;
+        }
+        children();
+    };
+    return {std::move(rendered.widget), std::move(refresh)};
 }
 
 Rendered render_table(const Table& table, const RadioGroupView& group) {
@@ -585,13 +723,13 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
         }};
     }
     if (component.get_if<Row>()) {
-        return render_box(children_of(entity), QBoxLayout::LeftToRight, group);
+        return sequence_visibility<Row>(entity, render_box(children_of(entity), QBoxLayout::LeftToRight, group));
     }
     if (component.get_if<Column>()) {
-        return render_box(children_of(entity), QBoxLayout::TopToBottom, group);
+        return sequence_visibility<Column>(entity, render_box(children_of(entity), QBoxLayout::TopToBottom, group));
     }
     if (component.get_if<Stack>()) {
-        return render_stack(entity, group);
+        return sequence_visibility<Stack>(entity, render_stack(entity, group));
     }
     if (const auto* table = component.get_if<Table>()) {
         return render_table(*table, group);
@@ -681,6 +819,10 @@ Rendered render(const Component& component, const RadioGroupView& group, int fal
     Rendered rendered;
     present_widget(entity, [&] { rendered = render_content(component, group, fallback_depth); });
     if (!rendered.widget) throw std::logic_error("Clockwork node is no longer available");
+    if (!rendered.widget->property(node_property).isValid())
+        rendered.widget->setProperty(node_property, entity.value());
+    rendered.widget->setMouseTracking(true);
+    for (auto* child : rendered.widget->findChildren<QWidget*>()) child->setMouseTracking(true);
     auto refresh = std::move(rendered.refresh);
     rendered.refresh = [entity, refresh = std::move(refresh)] {
         present_widget(entity, refresh);
@@ -698,9 +840,13 @@ Host::Host(QWidget& window) : lifetime_(std::make_shared<int>(0)) {
         throw std::invalid_argument("Clockwork Qt host requires a window without a layout");
     }
     layout_ = new QVBoxLayout(&window);
+    window.setMouseTracking(true);
+    window.setFocusPolicy(Qt::StrongFocus);
+    input_router_ = std::make_unique<InputRouter>(window, [this] { return root_; });
 }
 
 Host::~Host() {
+    input_router_.reset();
     lifetime_.reset();
     if (root_) iroha::unobserve(root_, observer_);
     refresh_ = {};

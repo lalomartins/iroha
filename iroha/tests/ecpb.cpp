@@ -384,6 +384,18 @@ void general_events() {
         && hits[2].data == hits[3].data && hits[2].data->amount == 8,
         "Generic event data changed during propagation");
 
+    hits.clear();
+    int local_calls = 0;
+    const auto stopper = listen<Hit>(child, [](const Event<Hit>& event) { event.stop_propagation(); });
+    const auto sibling = listen<Hit>(child, [&](const Event<Hit>&) { ++local_calls; });
+    emit<Hit>(child, {1});
+    check(hits.size() == 1 && hits[0].receiver == child && local_calls == 1,
+        "Stopping propagation skipped a local listener or reached a parent");
+    unobserve(child, stopper);
+    unobserve(child, sibling);
+    emit<Hit>(child, {2});
+    check(hits.size() == 3 && hits.back().receiver == parent, "Propagation stop leaked between events");
+
     create_payload<ObservableState>(child);
     int general_calls = 0;
     int state_calls = 0;

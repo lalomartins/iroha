@@ -82,6 +82,21 @@ The `StateSource<T>` adapter routes reads, observers and edits to the actual sta
 
 ## Interaction events
 
+Every Clockwork node can emit `InputEvent`. An Iroha listener on the node or an ancestor receives the event with its semantic `emitter` and `receiver`. The event carries the pointer or keyboard device type, on/off/move action, primary coordinates, pointer button masks, keyboard modifier mask, and a logical keysym and native keycode for keyboard events. `button` identifies the button that changed and `buttons` identifies all currently held buttons.
+
+```cpp
+root.listen<InputEvent>([](const iroha::Event<InputEvent>& event) {
+    if (event.data->device_type == InputDeviceType::keyboard &&
+        event.data->action == InputAction::off && event.data->keysym == "`") {
+        event.stop_propagation();
+    }
+});
+```
+
+Qt supplies coordinates in host-window logical pixels with `z = 0`, mouse events (including Qt-synthesized mouse events), and key press/release events. For keys, coordinates describe the current mouse position, `keysym` is the printable logical symbol or a named key, and `keycode` is the native scan code (zero if unavailable). `text_input` identifies a keyboard target that edits text, including native editors contained in a Clockwork node. `repeat` identifies auto-repeat keyboard events. Stopping Iroha propagation leaves native Qt default interaction intact.
+
+Sequences (`Row`, `Column`, `Stack`) support a reactive `visible` property. Hidden sequences retain their live child nodes and their state.
+
 Semantic activation of an enabled `Button` or `IconButton` emits a `Clicked` event on its Entity. Input controls and radio groups emit `InputChanged<T>`, whose data contains the proposed input value. The events follow Iroha's normal parent propagation, so a UI root can listen for interactions and trigger actions on other Entities.
 
 ```cpp

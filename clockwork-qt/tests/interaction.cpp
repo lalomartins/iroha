@@ -9,6 +9,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -74,6 +75,67 @@ void verify_native_interactions() {
     }
 
     iroha::destroy_tree(root);
+}
+
+void verify_input_events() {
+    auto root = Node{Column{.children = {
+        Text{.node_id = "label", .text = "Label"},
+        Input<>{.node_id = "input"},
+        Column{.node_id = "hidden", .visible = false, .children = {Text{.text = "Hidden"}}},
+    }}}.create();
+    const auto label = find_node(root, "label");
+    const auto input = find_node(root, "input");
+    std::vector<iroha::Event<InputEvent>> events;
+    root.listen<InputEvent>([&](const iroha::Event<InputEvent>& event) { events.push_back(event); });
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(root);
+        window.resize(420, 250);
+        window.show();
+        QApplication::processEvents();
+        auto* native_label = window.findChild<QLabel*>();
+        auto* editor = window.findChild<QLineEdit*>();
+        check(native_label && editor, "Missing input test controls");
+        const QPointF local{4, 8};
+        const auto global = native_label->mapToGlobal(local);
+        const auto position = window.mapFromGlobal(global);
+        QMouseEvent press_event(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
+        QApplication::sendEvent(native_label, &press_event);
+        check(events.size() == 1 && events.back().emitter == label && events.back().receiver == root,
+            "Pointer event was duplicated or routed to the wrong node");
+        const auto& pointer = *events.back().data;
+        check(pointer.device_type == InputDeviceType::pointer && pointer.action == InputAction::on
+            && pointer.x == position.x() && pointer.y == position.y() && pointer.z == 0
+            && pointer.button == static_cast<std::uint32_t>(PointerButton::left)
+            && pointer.buttons == static_cast<std::uint32_t>(PointerButton::left)
+            && pointer.modifiers == static_cast<std::uint32_t>(KeyboardModifier::shift), "Wrong pointer data");
+        QMouseEvent release_event(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(native_label, &release_event);
+        check(events.size() == 2 && events.back().data->action == InputAction::off
+            && events.back().data->buttons == 0 && events.back().data->button == static_cast<std::uint32_t>(PointerButton::left),
+            "Pointer release lost the changed button");
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_QuoteLeft, Qt::NoModifier, 41, 0, 0, "`");
+        QApplication::sendEvent(editor, &release);
+        check(events.size() == 3 && events.back().emitter == input && events.back().data->text_input
+            && events.back().data->device_type == InputDeviceType::keyboard && events.back().data->action == InputAction::off
+            && events.back().data->keysym == "`" && events.back().data->keycode == 41, "Wrong keyboard data or duplicate event");
+        QKeyEvent repeated(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, "a", true);
+        QApplication::sendEvent(editor, &repeated);
+        check(events.size() == 4 && events.back().data->action == InputAction::on && events.back().data->repeat,
+            "Keyboard repeat event lost its action or repeat flag");
+        label.listen<InputEvent>([](const iroha::Event<InputEvent>& event) { event.stop_propagation(); });
+        QMouseEvent move_event(QEvent::MouseMove, local, global, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(native_label, &move_event);
+        check(events.size() == 4, "Native input propagation was not stopped");
+        const auto hidden = find_node(root, "hidden");
+        auto labels = window.findChildren<QLabel*>();
+        auto* hidden_label = labels.back();
+        check(hidden_label->text() == "Hidden" && !hidden_label->isVisible(), "Hidden sequence was shown");
+        hidden.update<Column>([](Column& column) { column.visible = true; });
+        check(hidden_label->isVisible(), "Sequence did not become visible");
+    }
+    root.destroy_tree();
 }
 
 void press(QWidget& widget, int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
@@ -228,6 +290,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     try {
         verify_native_interactions();
+        verify_input_events();
         verify_native_console();
         verify_output_only_console();
         verify_table();

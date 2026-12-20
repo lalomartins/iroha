@@ -21,6 +21,18 @@ This is the intended order of capabilities, not a claim that any particular step
 | 15 | Packaging: fork a world by manifest, select/reset/exclude state, distribute apps; explore test worlds. | |
 | 16 | Surak: mature rendering, evaluate second backend, integrate physics/navigation as needed, implement cooperating planes and build substantial games. | |
 
+## Future considerations
+
+### Clockwork input handling
+
+Clockwork has general key and pointer input handling. For a mature implementation, it's missing at least:
+
+- Controller and motion events.
+- prevent_default() — independently cancel native behavior associated with an event.
+- Pointer capture and cancellation — essential for dragging and handling interrupted gestures.
+- Text composition events — particularly for IMEs, where keystrokes and entered text have distinct lifecycles.
+- Coordinate spaces — define host-relative, node-local, and eventually world-space coordinates explicitly for MR.
+
 ## Potential side projects
 
 ### Ogma: language learning tool

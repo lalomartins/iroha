@@ -231,6 +231,11 @@ struct Event {
     Entity emitter;
     Entity receiver;
     std::shared_ptr<const T> data;
+    std::shared_ptr<bool> propagation_stopped;
+
+    void stop_propagation() const {
+        if (propagation_stopped) *propagation_stopped = true;
+    }
 };
 
 template <typename T>
@@ -240,7 +245,7 @@ struct PayloadChanged {
 };
 
 struct Observers {
-    using Handler = Behavior<void(Entity, Entity, const std::shared_ptr<const void>&)>;
+    using Handler = Behavior<void(Entity, Entity, const std::shared_ptr<const void>&, const std::shared_ptr<bool>&)>;
     struct Entry {
         ObserverId id;
         std::type_index type;
@@ -645,6 +650,7 @@ bool is_observed(Entity emitter, std::type_index type) {
 
 void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> data) {
     std::set<Entity> visited;
+    auto stopped = std::make_shared<bool>(false);
     for (Entity receiver = emitter; handles.alive(receiver) && visited.insert(receiver).second;) {
         auto* observers = active_observers(receiver);
         if (observers) {
@@ -654,10 +660,11 @@ void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> d
                     break;
                 }
                 if (entry->type == type) {
-                    entry->handler(emitter, receiver, data);
+                    entry->handler(emitter, receiver, data, stopped);
                 }
             }
         }
+        if (*stopped) break;
         auto parent = propagated_parent(receiver);
         if (!parent) {
             break;
@@ -969,8 +976,8 @@ ObserverId listen(Entity entity, Behavior<void(const Event<T>&)> observer) {
     }
     return detail::add_observer(entity, typeid(T),
         [observer = std::move(observer)](Entity emitter, Entity receiver,
-            const std::shared_ptr<const void>& data) {
-            observer(Event<T>{emitter, receiver, std::static_pointer_cast<const T>(data)});
+            const std::shared_ptr<const void>& data, const std::shared_ptr<bool>& stopped) {
+            observer(Event<T>{emitter, receiver, std::static_pointer_cast<const T>(data), stopped});
         });
 }
 

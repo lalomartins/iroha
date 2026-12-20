@@ -10,6 +10,7 @@ import clockwork.ui;
 extern "C++" {
 class QWidget;
 class QVBoxLayout;
+class QObject;
 }
 
 export namespace clockwork::qt {
@@ -29,6 +30,7 @@ private:
     QVBoxLayout* layout_;
     std::function<void()> refresh_;
     std::shared_ptr<void> lifetime_;
+    std::unique_ptr<QObject> input_router_;
     iroha::Entity root_ = iroha::Entity::None;
     iroha::ObserverId observer_ = 0;
     bool owns_root_ = false;
