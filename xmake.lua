@@ -19,5 +19,5 @@ end
 includes("build-rules/qt-android-apk.lua")
 includes("iroha", "clockwork", "clockwork-qt")
 if not has_config("clockwork-sdk") then
-    includes("playground")
+    includes("playground", "parlay")
 end

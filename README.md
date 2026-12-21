@@ -1,13 +1,13 @@
 # Iroha
 
-Iroha is an ecosystem of C++23 libraries and demos, currently including the Clockwork UI prototype. The project uses xmake and Qt Widgets for its desktop and Android UI demo.
+Iroha is an ecosystem of C++23 libraries and demos, including the Clockwork UI prototype and [Parlay](docs/PARLAY.md) for game interactions and branching dialogue. The project uses xmake and Qt Widgets for its desktop and Android UI demo.
 
 ## Requirements
 
 - Git
 - [xmake](https://xmake.io/)
 - A C++23-capable compiler supported by xmake
-- Qt 6 with the Widgets module, built for the compiler and platform you are targeting
+- Qt 6 with the Widgets module, built for the compiler and platform you are targeting (for the Qt UI targets)
 
 For Android builds, also install the Android SDK, Android NDK, JDK, and a Qt for Android kit matching the target ABI. Qt and xmake must use a compatible NDK. Qt's Android kit includes the host tools needed to package the app.
 

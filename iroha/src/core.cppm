@@ -987,6 +987,12 @@ void set_payload(Entity entity, std::shared_ptr<T> next) {
 
 export namespace iroha {
 
+// Run a Behavior after the current queue of events and their reactions settles.
+void after_events(Behavior<void()> continuation) {
+    if (!continuation) throw std::invalid_argument("Missing continuation Behavior");
+    detail::enqueue_continuation([continuation = std::move(continuation)] { continuation(); });
+}
+
 template <typename T>
 void emit(Entity entity, T data) {
     detail::require_alive(entity);

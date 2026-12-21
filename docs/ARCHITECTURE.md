@@ -12,6 +12,7 @@
 | Aleph | Declarative structure and configuration language |
 | Roji | Native-compiled behavior programming language |
 | Surak | Game engine organized around cooperating planes |
+| Parlay | Authoring and execution of game interactions, dialogue and narrative sequences |
 
 Agatha is a name, not an acronym. Native library integrations retain upstream names (e.g. Filament for Iroha, Jolt for Iroha).
 
@@ -34,6 +35,8 @@ Only handle and component ID allocation are synchronized in this first slice. Co
 Built-in hierarchy components maintain parent links and either a sequence of children (`ParentOf`) or a single child (`WrapperOf`). Both representations are traversed through the same hierarchy API. The built-in Observable component enables event delivery using its entity's shared Observers payload. General `emit` delivers immutable typed event data to local listeners and ancestors along propagating parent links. Observable Payload replacements emit a typed `PayloadChanged<T>` event through the same machinery. Change-aware `set` and copy-and-edit `update` suppress identity and equality no-ops, while `emit_state` always commits a replacement and emits its state change. Nested operations are processed in order. Component definitions can additionally provide an initializer that runs after their required payloads are created.
 
 A typed Factory runs a construction Behavior against either a newly allocated Entity or an existing Entity. Clockwork uses Factories to realize its UI recipes into entities, giving every widget and composite a live identity while allowing state and observation to cross UI hierarchy boundaries.
+
+Parlay is a standalone Iroha library for declarative interactions. Each immutable definition is reusable across Entity-backed sessions with independent execution and participant bindings. The runner exposes observable presentation state and waits at dialogue, choice and turn boundaries. Game effects operate on ordinary Entity Payloads, and presentation remains independent of execution. See [Parlay](PARLAY.md).
 
 World marks an Entity as a world without requiring any Payloads. Entities may explicitly link to a world using `set_world`, independently of their parent relationships. `World::create` uses its static Factory to construct a World, configure its WorldClock and install an EntityRegistry for named Entity lookup. WorldClock is a built-in Component for advancing scaled world time, independent of any particular game or presentation. Its owned state and schedules support a calendar reference, recurring tick events and one-shot alarms. The application supplies elapsed wall time on the owning thread, and deadlines are processed through the Iroha event queue in chronological order.
 

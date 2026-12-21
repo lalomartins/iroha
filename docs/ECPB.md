@@ -250,6 +250,8 @@ entity.destroy();
 
 The edit receives a copy of the latest committed payload. Other fields retain their values, and the complete result goes through the same change detection as `set<T>()`. Emissions, sets and edits requested from an observer are queued until delivery of the current event finishes, preserving their order. Comparisons are against the value current when the operation is processed. These operations require an existing, copy-constructible shared payload so event snapshots are independent of mutable live data. Reacquire payload pointers after a changed value is committed, because replacement can invalidate them.
 
+`after_events(behavior)` schedules a zero-argument Behavior after queued events, state changes and their reactions have settled. When called outside event delivery it drains the queue immediately. It is useful when a multi-step operation needs its next Behavior to read the committed results of the previous step, as in Parlay's runner and the WorldClock's deadline processing.
+
 Observers remain registered on their entity until removed with `unobserve` or the entity is destroyed. Changes to an observer list during local delivery affect subsequent events; the current list is snapshotted before invoking its behaviors.
 
 If an edit throws, its replacement is discarded. If an observer throws, the replacement has already committed. Delivery stops, any queued operations are discarded, and the exception reaches the caller.
@@ -486,6 +488,7 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `entity.observe<T>(behavior)` | Listen for changes to a Payload of type `T` |
 | `entity.unobserve(id)` | Remove a registered observer |
 | `entity.emit(data)` | Deliver a general typed event |
+| `after_events(behavior)` | Continue after queued events and their reactions settle |
 | `entity.emit_state(payload)` | Replace a shared Payload unconditionally and deliver its state change event |
 | `entity.set(payload)` | Replace a shared payload if changed and notify matching observers |
 | `entity.update<T>(edit)` | Copy and edit the latest shared payload, then apply change-aware set semantics |
