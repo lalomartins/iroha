@@ -26,7 +26,7 @@ Do not migrate the repository to CMake just because a third-party library uses C
 
 ## Publishing Clockwork for local consumers
 
-From Iroha, run `./publish-clockwork.ps1` in PowerShell to build and install
+From Iroha, run `./publish-local.ps1` in PowerShell to build and install
 Iroha, Clockwork and its Qt adapter under `build/sdk`. Repeat after changing
 any of these libraries. The script uses a separate Xmake configuration and defaults to Windows
 x64 release. Use `-Platform`, `-Architecture`, `-Mode`, or

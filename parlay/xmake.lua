@@ -3,6 +3,7 @@ target("parlay")
     add_files("src/*.cppm", {public = true})
     add_deps("iroha")
 
+if not has_config("clockwork-sdk") then
 target("parlay-demo")
     set_kind("binary")
     set_default(false)
@@ -15,3 +16,4 @@ target("parlay-tests")
     add_files("tests/*.cpp")
     add_deps("parlay")
     add_tests("default")
+end

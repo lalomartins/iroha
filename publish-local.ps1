@@ -1,3 +1,5 @@
+# Publish the Iroha SDK locally for development and testing.
+
 param(
     [string]$Platform = 'windows',
     [string]$Architecture = 'x64',
@@ -16,8 +18,10 @@ try {
 
     xmake build clockwork-qt
     if ($LASTEXITCODE -ne 0) { throw 'Could not build Clockwork and its Qt adapter' }
+    xmake build parlay
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build Parlay' }
 
-    foreach ($component in 'iroha', 'clockwork', 'clockwork-qt') {
+    foreach ($component in 'iroha', 'clockwork', 'clockwork-qt', 'parlay') {
         xmake install --packages=n -o "build/sdk/$Platform/$Architecture/$Mode/$component" $component
         if ($LASTEXITCODE -ne 0) { throw "Could not publish $component" }
     }

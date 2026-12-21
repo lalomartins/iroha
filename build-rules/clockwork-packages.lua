@@ -10,6 +10,19 @@ package("iroha")
     end)
 package_end()
 
+package("parlay")
+    add_deps("iroha")
+    on_load(function (package)
+        package:set("installdir", path.join(os.scriptdir(), package:plat(), package:arch(), package:mode(), "parlay"))
+    end)
+    on_fetch(function (package)
+        local libdir = package:installdir("lib")
+        if os.isdir(package:installdir("modules")) then
+            return {links = "parlay", linkdirs = libdir}
+        end
+    end)
+package_end()
+
 package("clockwork")
     add_deps("iroha")
     on_load(function (package)

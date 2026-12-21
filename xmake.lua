@@ -9,7 +9,7 @@ set_policy("package.requires_lock", true)
 option("clockwork-sdk")
     set_default(false)
     set_showmenu(true)
-    set_description("Configure the Clockwork libraries for SDK publishing")
+    set_description("Configure the Iroha, Clockwork and Parlay libraries for SDK publishing")
 option_end()
 
 if is_plat("android") then
@@ -17,7 +17,7 @@ if is_plat("android") then
 end
 
 includes("build-rules/qt-android-apk.lua")
-includes("iroha", "clockwork", "clockwork-qt")
+includes("iroha", "clockwork", "clockwork-qt", "parlay")
 if not has_config("clockwork-sdk") then
-    includes("playground", "parlay")
+    includes("playground")
 end

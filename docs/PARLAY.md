@@ -165,6 +165,8 @@ The statuses are `running`, `awaiting_advance`, `awaiting_choice`, `yielded`, `c
 
 ## Integration and lifetime
 
+The local SDK publishing script (`publish-local.ps1`) includes Parlay alongside Iroha and Clockwork. SDK consumers can add the `parlay` package and import the `parlay` module.
+
 An interaction definition is an Entity with an immutable `InteractionDefinition` Payload. It stores the authored tree and a compiled continuation graph, both shared by running instances. `definition.get<InteractionDefinition>()->steps()` returns the const authored steps for tools that need to inspect or convert that structure. A session's `InteractionSession` Component manages its independent cursor and pending menu as owned runtime state. The session retains the immutable definition program even if the definition Entity is destroyed.
 
 For simple games, use the runner and read its presentation state directly as the command-line example does. For other engines, inspect the authoring tree or subscribe to the session and adapt the messages and choices to the desired presentation. Individual scripted steps are compact immutable data within a definition. Entity identity is allocated for definitions, sessions and the game objects those interactions reference.
