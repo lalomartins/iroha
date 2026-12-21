@@ -5,15 +5,15 @@ This is the intended order of capabilities, not a claim that any particular step
 | Stage | Deliverable | Done |
 |---|---|---|
 | 1 | Clockwork: minimal C++ GUI toolkit, beginning with clickable Hello World; grow widgets/text/input through real usage. | 2026-12-01 |
-| 2 | Yordai: minimum interesting prototype with simulation and GUI reports, planning. | |
-| 3 | Interim storage: simple persistence and identities/relationships for the game, with logs and event scheduling. Cloud backup and restore. | |
-| 4 | Yordai: progression, missions, locations. | |
-| 5 | Iroha runtime, first pass: persistent object environment, identities/references/services, restore across sessions; migrate Yordai. Cloud backup and restore. | |
-| 6 | Yorday F&F demo and evolution based on feedback. Standing orders, “automation”, economy, more lore. | |
-| 7 | Audio/video: Iroha services, Clockwork widgets and Yordai audio cues. | |
-| 8 | Iroha runtime, second pass: load native C/C++ behaviors; structural declarations, generated headers, world API, stdlib, hot replacement, migration and introspection. Expand Axiom doubles/observation/assertions. | |
-| 9 | Filament for Iroha: integrate basic 3D rendering, assets, materials, cameras; validate mobile and isolate backend-specific details. | |
-| 10 | Yorday 3D visualizations, character customization. | |
+| 2 | Isekai: minimum interesting prototype with simulation, GUI, and console. | |
+| 3 | Filament for Iroha: integrate basic 3D rendering, assets, materials, cameras; validate mobile and isolate backend-specific details. | |
+| 4 | Isekai 3D visualizations, character customization. | |
+| 5 | Interim storage: simple persistence and identities/relationships for the game, with logs and event scheduling. Cloud backup and restore. | |
+| 6 | Isekai: progression, followers, recruitment. | |
+| 7 | Iroha runtime, first pass: persistent object environment, identities/references/services, restore across sessions; migrate Isekai. Cloud backup and restore. | |
+| 8 | Isekai F&F demo and evolution based on feedback. | |
+| 9 | Audio/video: Iroha services, Clockwork widgets and Isekai audio cues. | |
+| 10 | Iroha runtime, second pass: load native C/C++ behaviors; structural declarations, generated headers, world API, stdlib, hot replacement, migration and introspection. Expand Axiom doubles/observation/assertions. | |
 | 11 | Sync subtrees/collections of objects between instances via cloud backup, with conflict resolution and optional user review. | |
 | 12 | AI integration: general Iroha services and introspection. | |
 | 13 | Aleph/Roji: formalize structural declarations and behavior language; native compilation from Iroha, FFI, sandboxing and explicit elevation; idiomatic Axiom APIs. | |

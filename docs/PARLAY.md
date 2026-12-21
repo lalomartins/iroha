@@ -16,7 +16,7 @@ xmake run parlay-demo --example quartermaster
 xmake test parlay-tests/default
 ```
 
-`simple` adapts the original Kotlin tutorial, including nested choices, effects, dynamic text, state, conditional choices and a gold-check loop. `readme` adapts the short introductory example. `quartermaster` demonstrates the same techniques with persistent player data. The original `Advanced.kt` has no implementation.
+`simple` adapts the original Kotlin tutorial, including nested choices, effects, dynamic text, state, conditional choices and a gold-check loop. `readme` adapts the short introductory example. `quartermaster` demonstrates the same techniques with persistent player data.
 
 The source of all three examples and the command-line presentation is [parlay/demo/main.cpp](../parlay/demo/main.cpp). Enter acknowledges a line, a numbered selection chooses an available alternative, `r` refreshes a menu and `q` cancels the session.
 
