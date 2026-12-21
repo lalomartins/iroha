@@ -217,13 +217,13 @@ void verify_entity_nodes() {
     check(iroha::get<Text>(own_label)->text == "13" && iroha::get<Text>(label)->text == "12",
           "Local state and external state were mixed");
 
-    auto original = iroha::get<iroha::Children>(slot)->entities.front();
+    auto original = slot.children().front();
     iroha::get<Slot>(slot)->set_child(Text{.text = "Replacement"});
-    auto replacement = iroha::get<iroha::Children>(slot)->entities.front();
+    auto replacement = slot.children().front();
     check(!iroha::is_alive(original) && iroha::get<Text>(replacement)->text == "Replacement",
           "Replacing a Slot did not replace the real subtree");
     iroha::get<Slot>(slot)->clear();
-    check(!iroha::is_alive(replacement) && iroha::get<iroha::Children>(slot)->entities.empty(),
+    check(!iroha::is_alive(replacement) && slot.children().empty(),
           "Clearing a Slot did not release the real subtree");
 
     iroha::destroy_tree(entity);
@@ -247,7 +247,7 @@ void verify_slot_unmount_during_delivery() {
     };
     auto mount = screen().mount();
     const auto slot = mount->root.entity();
-    auto child = iroha::get<iroha::Children>(slot)->entities.front();
+    auto child = slot.children().front();
     iroha::update<TestState>(mount->entity, [](auto& value) { value.unrelated = 0; });
     check(!iroha::is_alive(child) && iroha::get<Slot>(slot)->empty(),
         "A removed child survived its source event");
@@ -452,6 +452,32 @@ void verify_text_console() {
     root.destroy_tree();
 }
 
+void verify_box() {
+    auto root = Node{Column{.children = {
+        Box{.node_id = "box", .border_color = 0xFF123456, .border_width = 2,
+            .border_radius = 8, .background_color = 0x80445566,
+            .child = Slot{.node_id = "slot", .child = Button{.node_id = "button", .text = "Click"}}},
+    }}}.create();
+    const auto box = find_node(root, "box");
+    const auto slot = find_node(box, "slot");
+    const auto button = find_node(root, "button");
+    check(box.component<iroha::WrapperOf>() && slot.component<iroha::WrapperOf>()
+        && !box.get<iroha::Children>() && !slot.get<iroha::Children>()
+        && box.children().front() == slot && slot.children().front() == button,
+        "Box and Slot did not use the single-child hierarchy");
+    check(box.get<Box>()->child()->entity() == slot && box.get<Box>()->border_color == 0xFF123456
+        && box.get<Box>()->background_color == 0x80445566, "Box lost child or ARGB properties");
+    int clicks = 0;
+    root.listen<Clicked>([&](const iroha::Event<Clicked>& event) {
+        check(event.emitter == button, "Wrong wrapped event emitter");
+        ++clicks;
+    });
+    activate_widget<Button>(button);
+    check(clicks == 1, "Box did not propagate child events");
+    root.destroy_tree();
+    check(!box.is_alive() && !slot.is_alive() && !button.is_alive(), "Destroying Box tree retained descendants");
+}
+
 }
 
 int main() {
@@ -464,6 +490,7 @@ int main() {
         verify_interaction_events();
         verify_node_ids();
         verify_text_console();
+        verify_box();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

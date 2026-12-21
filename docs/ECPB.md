@@ -256,7 +256,7 @@ If an edit throws, its replacement is discarded. If an observer throws, the repl
 
 ## Parent and children
 
-Iroha provides built-in `ChildOf` and `ParentOf` component types requiring the shared `Parent` and `Children` payloads respectively. An entity can have both components.
+Iroha provides built-in `ChildOf`, `ParentOf` and `WrapperOf` Component types. `ChildOf` requires the shared `Parent` Payload. `ParentOf` stores a sequence of children in `Children`, while `WrapperOf` stores a single nullable Entity in `Child`. An Entity can be a child and also a parent or wrapper. The hierarchy implementation lives in the `iroha:hierarchy` module partition, imported automatically by `import iroha;`.
 
 ```cpp
 Entity parent = Entity::create();
@@ -272,7 +272,19 @@ parent.observe<Name>([](const StateEvent<Name>& event) {
 child.emit_state(Name{"new name"});
 ```
 
-`set_parent` creates any missing hierarchy components and updates both sides of the relationship. `child.get<Parent>()->entity` is the optional parent identity, and `parent.get<Children>()->entities` contains the child identities. Reparenting removes the previous link, and cyclic relationships are rejected. Use `child.clear_parent()` to detach an entity.
+`set_parent` creates any missing hierarchy Components and updates both sides of the relationship. `child.get<Parent>()->entity` is the optional parent identity. Use `parent.children()` or `children_of(parent)` to enumerate either kind of parent through a read-only span, valid until its hierarchy changes. Reparenting removes the previous link, and cyclic relationships are rejected. Use `child.clear_parent()` to detach an Entity.
+
+```cpp
+auto wrapper = Entity::create();
+wrapper.add<WrapperOf>();
+child.set_parent(wrapper);
+auto other = Entity::create();
+wrapper.set_child(other); // Detaches child and attaches other.
+```
+
+`set_parent` rejects attaching a second child to an occupied WrapperOf. `set_child(wrapper, child)` is the explicit replacement operation and creates a missing WrapperOf. Passing `Entity::None` detaches its current child. Detached children remain live.
+
+Adding ParentOf to a WrapperOf converts its single child into the Children sequence and removes the old WrapperOf and Child Payload. Adding WrapperOf to a ParentOf converts an empty or single-child sequence and removes the old ParentOf and Children Payload. A sequence with more than one child rejects the conversion. Both conversions preserve existing ChildOf Components, Parent Payloads and propagation settings without emitting events.
 
 On emission, the first receiver is the emitter itself. After all local observers run, Iroha follows its `Parent` link when `propagate` is true (the default). Each subsequent receiver handles the same event snapshots before propagation continues to its own parent. An observer may call `event.stop_propagation()` to stop that emission from reaching subsequent ancestors. Other observers on the current receiver still run. Use `child.set_parent(parent, false)` to disable propagation along that link.
 
@@ -463,6 +475,8 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `entity.remove<C>()` | Destroy the component and its owned payloads |
 | `child.set_parent(parent, propagate)` | Set or change the parent relationship; propagation defaults to true |
 | `child.clear_parent()` | Detach a child from its parent |
+| `wrapper.set_child(child, propagate)` | Replace the single child of a wrapper or detach it with `Entity::None` |
+| `parent.children()` / `children_of(parent)` | Enumerate either hierarchy representation through a read-only span |
 | `root.destroy_tree()` | Destroy an entity and its descendant tree |
 | `Factory<Args...>` | Construct an Entity; `apply(entity, args...)` populates an existing Entity |
 | `World::create(init)` | Create a World with a WorldClock and EntityRegistry |

@@ -85,6 +85,17 @@ const auto Gallery = Composite<GalleryState>{
                 Stack{.children = example_widgets()},
             }},
             Row{.children = {
+                Text{.text = "Box"},
+                Box{
+                    .node_id = "box-demo",
+                    .border_color = 0xFF60A5FA,
+                    .border_width = 2,
+                    .border_radius = 10,
+                    .background_color = 0x303B82F6,
+                    .child = Text{.text = "Rounded Box"},
+                },
+            }},
+            Row{.children = {
                 Text{.text = "Button"},
                 Button{
                     .node_id = "demo-button",

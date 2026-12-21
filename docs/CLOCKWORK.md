@@ -23,7 +23,7 @@ Separate raw physical events from semantic interaction. Mouse click, touch, keyb
 
 ## Entities and construction
 
-Every live Clockwork node, including a Composite, has its own Iroha Entity. The Composite's visual root is a child Entity, and layouts and Slots use the core Parent/Children hierarchy. Widget types such as `Text` and `Button` are shared Payloads on live nodes. Their `Widget<T>` Component definitions supply applicable semantic Behaviors, such as activation or input changes.
+Every live Clockwork node, including a Composite, has its own Iroha Entity. The Composite's visual root is a child Entity. Layouts use the core Parent/Children hierarchy, while Slots and Boxes use WrapperOf for their single child. Widget types such as `Text` and `Button` are shared Payloads on live nodes. Their `Widget<T>` Component definitions supply applicable semantic Behaviors, such as activation or input changes.
 
 `Node` is the type-erased DSL recipe and live entity handle; the original `Component` name remains as an alias for existing recipes. A recipe's `factory()` returns an Iroha Factory. Calling it produces a fresh entity tree. A live node is retrieved using `Node::from_entity(entity)`. Destroy an owned tree with `iroha::destroy_tree(entity)`.
 
@@ -79,6 +79,23 @@ Input<int>{}.bind_two_way(game, Score{});
 Calling a Composite with no arguments gives it fresh state on each construction. `Child.with(entity)` uses the specified Entity's Payload. `Child(context)` and `Child.with(context.state())` use the context's source; `Child(context, Member{})` and `Child.with(context.project(Member{}))` select a writable member view.
 
 The `StateSource<T>` adapter routes reads, observers and edits to the actual state Entity, including projected edits that preserve sibling fields. `State<T>` remains a compatibility owner for applications that need a standalone Entity and snapshot history. `State::sub()` exposes a read-only projected view.
+
+## Box
+
+`Box` wraps a single child node and decorates its surface. Colors are 32-bit ARGB values (`0xAARRGGBB`), and border width and radius are in logical pixels. The default background and border are transparent, with zero width and radius.
+
+```cpp
+Box{
+    .node_id = "panel",
+    .border_color = 0xFF60A5FA,
+    .border_width = 2,
+    .border_radius = 10,
+    .background_color = 0x303B82F6,
+    .child = Text{.text = "Rounded Box"},
+}
+```
+
+The child can be any Clockwork node, including a layout. It participates in normal node lookup, state subscriptions and event propagation through the Box. The Qt presentation uses a solid rounded border and ARGB background, with room for the border around the child.
 
 ## Interaction events
 

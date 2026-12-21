@@ -5,6 +5,7 @@ module;
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <stdexcept>
 #include <string>
@@ -180,11 +181,6 @@ struct Rendered {
 
 Rendered render(const Component& component, const RadioGroupView& group = {}, int fallback_depth = 0);
 
-std::vector<iroha::Entity> children_of(iroha::Entity entity) {
-    if (auto* children = iroha::get<iroha::Children>(entity)) return children->entities;
-    return {};
-}
-
 Rendered render_icon_button(iroha::Entity entity) {
     auto widget = std::make_unique<QToolButton>();
     auto callback = std::make_shared<std::function<void()>>();
@@ -210,7 +206,7 @@ Rendered render_icon_button(iroha::Entity entity) {
     return {std::move(widget), std::move(refresh)};
 }
 
-Rendered render_box(const std::vector<iroha::Entity>& children,
+Rendered render_box(std::span<const iroha::Entity> children,
                     QBoxLayout::Direction direction, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QBoxLayout(direction, container.get());
@@ -233,7 +229,7 @@ Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
     auto* layout = new QStackedLayout(container.get());
     layout->setStackingMode(QStackedLayout::StackAll);
     std::vector<std::function<void()>> refresh;
-    for (auto child : children_of(entity)) {
+    for (auto child : entity.children()) {
         auto rendered = render(Node::from_entity(child), group);
         // Give each layer a surface so overlapping text stays legible.
         rendered.widget->setAutoFillBackground(true);
@@ -268,14 +264,15 @@ Rendered sequence_visibility(iroha::Entity entity, Rendered rendered) {
     return {std::move(rendered.widget), std::move(refresh)};
 }
 
-Rendered render_table(const Table& table, const RadioGroupView& group) {
+Rendered render_table(iroha::Entity entity, const Table& table, const RadioGroupView& group) {
     const auto columns = table.headers.size();
-    if (columns == 0 ? !table.children.empty() : table.children.size() % columns != 0) {
+    const auto children = entity.children();
+    if (columns == 0 ? !children.empty() : children.size() % columns != 0) {
         throw std::invalid_argument("Clockwork table requires a cell for every column in each row");
     }
     auto widget = std::make_unique<QTableWidget>();
     widget->setColumnCount(static_cast<int>(columns));
-    widget->setRowCount(columns ? static_cast<int>(table.children.size() / columns) : 0);
+    widget->setRowCount(columns ? static_cast<int>(children.size() / columns) : 0);
     QStringList headers;
     for (const auto& header : table.headers) headers.append(QString::fromStdString(header));
     widget->setHorizontalHeaderLabels(headers);
@@ -286,8 +283,8 @@ Rendered render_table(const Table& table, const RadioGroupView& group) {
     std::vector<int> widths;
     for (const auto& header : headers) widths.push_back(widget->fontMetrics().horizontalAdvance(header) + 20);
     std::vector<std::function<void()>> refresh;
-    for (std::size_t index = 0; index < table.children.size(); ++index) {
-        auto cell = render(table.children[index], group);
+    for (std::size_t index = 0; index < children.size(); ++index) {
+        auto cell = render(Node::from_entity(children[index]), group);
         auto width = cell.widget->sizeHint().width();
         if (auto* label = qobject_cast<QLabel*>(cell.widget.get())) {
             width = std::max(width, std::min(420, label->fontMetrics().horizontalAdvance(label->text()) + 12));
@@ -338,18 +335,18 @@ void update_text(QLabel& label, const Text& text, QFont font) {
 
 }
 
-Rendered render_slot(iroha::Entity entity, const RadioGroupView& group) {
+Rendered render_wrapper(iroha::Entity entity, const RadioGroupView& group, bool hide_empty) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QVBoxLayout(container.get());
     layout->setContentsMargins(0, 0, 0, 0);
 
-    if (children_of(entity).empty()) {
+    if (hide_empty && entity.children().empty()) {
         container->hide();
     }
 
-    auto refresh = [layout, entity, group, mounted = iroha::Entity{},
+    auto refresh = [layout, entity, group, hide_empty, mounted = iroha::Entity{},
                     child_refresh = std::function<void()>{}]() mutable {
-        auto children = children_of(entity);
+        auto children = entity.children();
         auto child_entity = children.empty() ? iroha::Entity{} : children.front();
         if (child_entity == mounted) {
             if (child_refresh) {
@@ -375,12 +372,42 @@ Rendered render_slot(iroha::Entity entity, const RadioGroupView& group) {
             child_refresh = std::move(next.refresh);
         }
         auto* container = layout->parentWidget();
-        if (container->parentWidget()) {
+        if (hide_empty && container->parentWidget()) {
             container->setVisible(static_cast<bool>(mounted));
         }
     };
     refresh();
     return {std::move(container), std::move(refresh)};
+}
+
+QString css_color(std::uint32_t argb) {
+    const auto color = QColor::fromRgba(argb);
+    return QStringLiteral("rgba(%1, %2, %3, %4)")
+        .arg(color.red()).arg(color.green()).arg(color.blue()).arg(color.alpha());
+}
+
+Rendered render_decorated_box(iroha::Entity entity, const RadioGroupView& group) {
+    auto rendered = render_wrapper(entity, group, false);
+    auto* widget = rendered.widget.get();
+    widget->setObjectName(QStringLiteral("clockwork_box_%1").arg(entity.value()));
+    widget->setAttribute(Qt::WA_StyledBackground);
+    auto refresh = [entity, widget, child_refresh = std::move(rendered.refresh)] {
+        const auto* box = entity.get<Box>();
+        if (!box) return;
+        const int width = std::max(0, box->border_width);
+        const int radius = std::max(0, box->border_radius);
+        const auto style = QStringLiteral("QWidget#%1 { background-color: %2; border: %3px solid %4; border-radius: %5px; }")
+            .arg(widget->objectName()).arg(css_color(box->background_color)).arg(width)
+            .arg(css_color(box->border_color)).arg(radius);
+        if (widget->styleSheet() != style) {
+            widget->setStyleSheet(style);
+            const int inset = std::max(width, radius / 2);
+            widget->layout()->setContentsMargins(inset, inset, inset, inset);
+        }
+        child_refresh();
+    };
+    refresh();
+    return {std::move(rendered.widget), std::move(refresh)};
 }
 
 template <typename Widget, typename Control>
@@ -713,7 +740,7 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
         }
     }
     if (auto nested = component.radio_group(); nested.children) {
-        return render_box(children_of(entity), QBoxLayout::TopToBottom, nested);
+        return render_box(entity.children(), QBoxLayout::TopToBottom, nested);
     }
     if (auto mount = component.mount()) {
         Rendered rendered;
@@ -723,19 +750,22 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
         }};
     }
     if (component.get_if<Row>()) {
-        return sequence_visibility<Row>(entity, render_box(children_of(entity), QBoxLayout::LeftToRight, group));
+        return sequence_visibility<Row>(entity, render_box(entity.children(), QBoxLayout::LeftToRight, group));
     }
     if (component.get_if<Column>()) {
-        return sequence_visibility<Column>(entity, render_box(children_of(entity), QBoxLayout::TopToBottom, group));
+        return sequence_visibility<Column>(entity, render_box(entity.children(), QBoxLayout::TopToBottom, group));
     }
     if (component.get_if<Stack>()) {
         return sequence_visibility<Stack>(entity, render_stack(entity, group));
     }
     if (const auto* table = component.get_if<Table>()) {
-        return render_table(*table, group);
+        return render_table(entity, *table, group);
     }
     if (component.get_if<Slot>()) {
-        return render_slot(entity, group);
+        return render_wrapper(entity, group, true);
+    }
+    if (component.get_if<Box>()) {
+        return render_decorated_box(entity, group);
     }
     if (component.get_if<Separator>()) {
         auto line = std::make_unique<QFrame>();

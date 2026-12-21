@@ -946,6 +946,82 @@ void worlds() {
     destroy_entity(existing);
 }
 
+void wrapper_hierarchy() {
+    const auto root = Entity::create();
+    const auto wrapper = Entity::create();
+    const auto first = Entity::create();
+    const auto second = Entity::create();
+    wrapper.set_parent(root);
+    wrapper.add<WrapperOf>();
+    first.set_parent(wrapper);
+    check(root.children().size() == 1 && root.children().front() == wrapper
+        && wrapper.children().size() == 1 && wrapper.children().front() == first,
+        "Mixed hierarchy could not enumerate children");
+    check(wrapper.get<Child>()->entity == first && !wrapper.get<Children>()
+        && !wrapper.component<ParentOf>(), "Wrapper allocated multi-child storage");
+    expect_throw<std::invalid_argument>([&] { second.set_parent(wrapper); });
+    expect_throw<std::invalid_argument>([&] { wrapper.set_child(root); });
+    check(wrapper.children().front() == first && !second.get<Parent>(), "Failed attachment changed links");
+
+    int events = 0;
+    root.listen<int>([&](const Event<int>& event) {
+        check(event.emitter == first && event.receiver == root, "Wrong mixed hierarchy event route");
+        ++events;
+    });
+    first.emit(1);
+    first.set_parent(wrapper, false);
+    first.emit(2);
+    check(events == 1, "Wrapper did not honor Parent propagation");
+
+    const auto* parent_link = first.get<Parent>();
+    const auto* child_component = first.component<ChildOf>();
+    int parent_changes = 0;
+    first.observe<Parent>([&](const StateEvent<Parent>&) { ++parent_changes; });
+    wrapper.add<ParentOf>();
+    check(wrapper.component<ParentOf>() && !wrapper.component<WrapperOf>() && !wrapper.get<Child>()
+        && wrapper.get<Children>()->entities == std::vector{first}, "Wrapper expansion failed");
+    wrapper.add<WrapperOf>();
+    check(wrapper.component<WrapperOf>() && !wrapper.component<ParentOf>() && !wrapper.get<Children>()
+        && wrapper.get<Child>()->entity == first, "Single-child parent contraction failed");
+    check(first.get<Parent>() == parent_link && parent_link->entity == wrapper && !parent_link->propagate
+        && first.component<ChildOf>() == child_component && parent_changes == 0,
+        "Changing parent representation modified the child's link");
+    first.emit(3);
+    check(events == 1, "Changing parent representation altered propagation");
+
+    second.set_parent(root);
+    const auto* root_children = root.get<Children>();
+    expect_throw<std::invalid_argument>([&] { root.add<WrapperOf>(); });
+    check(root.component<ParentOf>() && !root.component<WrapperOf>() && !root.get<Child>()
+        && root.get<Children>() == root_children && root_children->entities == std::vector{wrapper, second}
+        && wrapper.get<Parent>()->entity == root && second.get<Parent>()->entity == root,
+        "Failed wrapper contraction altered the hierarchy");
+    wrapper.set_child(second);
+    check(!first.get<Parent>()->entity && second.get<Parent>()->entity == wrapper
+        && root.children().size() == 1, "Replacing wrapper child left inconsistent links");
+    const auto copy = clone_tree(wrapper, root);
+    check(copy.component<WrapperOf>() && !copy.get<Children>() && copy.children().size() == 1
+        && copy.children().front() != second && copy.children().front().get<Parent>()->entity == copy,
+        "Cloning a wrapper lost its hierarchy type or children");
+    const auto copied_child = copy.children().front();
+    wrapper.destroy();
+    check(second.is_alive() && !second.get<Parent>()->entity, "Destroying wrapper did not detach child");
+    root.destroy_tree();
+    check(!copy.is_alive() && !copied_child.is_alive(), "Mixed hierarchy destruction omitted wrapper descendants");
+    first.destroy();
+    second.destroy();
+
+    const auto empty = Entity::create();
+    empty.add<ParentOf>();
+    empty.add<WrapperOf>();
+    check(empty.component<WrapperOf>() && !empty.component<ParentOf>() && !empty.get<Children>()
+        && empty.children().empty(), "Empty parent contraction failed");
+    empty.add<ParentOf>();
+    check(empty.component<ParentOf>() && !empty.component<WrapperOf>() && !empty.get<Child>()
+        && empty.children().empty(), "Empty wrapper expansion failed");
+    empty.destroy();
+}
+
 void entity_registries() {
     auto world = World::create();
     auto other_world = World::create();
@@ -1054,6 +1130,7 @@ int main() {
         independent_world_clocks();
         worlds();
         entity_registries();
+        wrapper_hierarchy();
         clone_templates();
         handles();
         std::cout << "ECPB tests passed\n";

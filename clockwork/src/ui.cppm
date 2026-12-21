@@ -814,8 +814,7 @@ public:
         if constexpr (detail::HasFallback<T>) {
             fallback_ = [](const Node& node) {
                 if (node.entity_) {
-                    auto* children = iroha::get<iroha::Children>(node.entity_);
-                    return from_entity(children->entities.front());
+                    return from_entity(node.entity_.children().front());
                 }
                 return std::any_cast<const T&>(node.recipe_).fallback();
             };
@@ -912,33 +911,34 @@ struct RadioGroup : detail::RequiredComponent {
 
 namespace detail {
 
-class SlotChild {
+class SingleChild {
 public:
-    SlotChild() = default;
+    SingleChild() = default;
 
     template <typename T>
-        requires (!std::same_as<std::remove_cvref_t<T>, SlotChild> && std::constructible_from<Component, T>)
-    SlotChild(T&& child) : child_(own<Component>(std::forward<T>(child))) {}
+        requires (!std::same_as<std::remove_cvref_t<T>, SingleChild> && std::constructible_from<Component, T>)
+    SingleChild(T&& child) : child_(own<Component>(std::forward<T>(child))) {}
 
-    SlotChild(const SlotChild& other)
+    SingleChild(const SingleChild& other)
         : child_(other.child_ ? own<Component>(*other.child_) : nullptr), parent_(other.parent_) {}
-    SlotChild(SlotChild&&) noexcept = default;
-    SlotChild& operator=(SlotChild&&) noexcept = default;
-    SlotChild& operator=(const SlotChild& other) { return *this = SlotChild(other); }
+    SingleChild(SingleChild&&) noexcept = default;
+    SingleChild& operator=(SingleChild&&) noexcept = default;
+    SingleChild& operator=(const SingleChild& other) { return *this = SingleChild(other); }
 
     [[nodiscard]] std::shared_ptr<const Component> operator()() const {
         if (parent_) {
-            auto* children = iroha::get<iroha::Children>(parent_);
-            if (!children || children->entities.empty()) {
+            const auto children = parent_.children();
+            if (children.empty()) {
                 child_.reset();
-            } else if (!child_ || child_->entity() != children->entities.front()) {
-                child_ = own<Component>(Node::from_entity(children->entities.front()));
+            } else if (!child_ || child_->entity() != children.front()) {
+                child_ = own<Component>(Node::from_entity(children.front()));
             }
         }
         return child_;
     }
 
     void realize(iroha::Entity parent, const std::any& source) {
+        if (!parent.component<iroha::WrapperOf>()) parent.add<iroha::WrapperOf>();
         if (child_) *child_ = child_->realize(parent, source);
         parent_ = parent;
     }
@@ -954,7 +954,7 @@ private:
 
 struct Slot : detail::RequiredComponent {
     std::optional<std::string> node_id;
-    detail::SlotChild child;
+    detail::SingleChild child;
     ComponentSubscriptions<Slot> subscriptions;
     iroha::Entity entity = iroha::Entity::None;
 
@@ -973,7 +973,14 @@ struct Slot : detail::RequiredComponent {
             auto previous = child();
             if (previous && next.entity() == previous->entity()) return;
             auto* runtime = iroha::get<WidgetRuntime>(entity);
-            next = next.realize(entity, runtime->source);
+            const bool created = !next.entity();
+            next = next.realize({}, runtime->source);
+            try {
+                entity.set_child(next.entity());
+            } catch (...) {
+                if (created) next.entity().destroy_tree();
+                throw;
+            }
             if (previous) iroha::destroy_tree(previous->entity());
         }
         child = std::move(next);
@@ -985,6 +992,20 @@ struct Slot : detail::RequiredComponent {
     void mount_child(iroha::Entity parent, const std::any& source) {
         entity = parent;
         child.realize(parent, source);
+    }
+};
+
+struct Box : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    std::uint32_t border_color = 0x00000000;
+    int border_width = 0;
+    int border_radius = 0;
+    std::uint32_t background_color = 0x00000000;
+    detail::SingleChild child;
+    ComponentSubscriptions<Box> subscriptions;
+
+    void mount_child(iroha::Entity entity, const std::any& source) {
+        child.realize(entity, source);
     }
 };
 
@@ -1141,9 +1162,8 @@ inline Node Node::from_entity(iroha::Entity entity) {
         if (const auto* id = iroha::get<NodeId>(entity); id && id->value == node_id) {
             return entity;
         }
-        if (const auto* children = iroha::get<iroha::Children>(entity)) {
-            pending.insert(pending.end(), children->entities.rbegin(), children->entities.rend());
-        }
+        const auto children = entity.children();
+        pending.insert(pending.end(), children.rbegin(), children.rend());
     }
     return iroha::Entity::None;
 }

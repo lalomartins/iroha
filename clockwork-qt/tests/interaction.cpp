@@ -283,6 +283,34 @@ void verify_table() {
     root.destroy_tree();
 }
 
+void verify_box() {
+    int clicks = 0;
+    auto root = Node{Box{.border_color = 0xFF123456, .border_width = 4, .border_radius = 12,
+        .background_color = 0x80445566,
+        .child = Button{.node_id = "child", .text = "Wrapped", .on_click = [&] { ++clicks; }}}}.create();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(root);
+        window.resize(320, 180);
+        window.show();
+        QApplication::processEvents();
+        auto* box = window.findChild<QWidget*>(QStringLiteral("clockwork_box_%1").arg(root.value()));
+        auto* button = window.findChild<QPushButton*>();
+        check(box && button && button->text() == "Wrapped", "Native Box did not render its child");
+        check(box->styleSheet().contains("rgba(18, 52, 86, 255)")
+            && box->styleSheet().contains("rgba(68, 85, 102, 128)")
+            && box->styleSheet().contains("4px solid") && box->styleSheet().contains("12px"),
+            "Native Box did not apply ARGB colors, width and radius");
+        button->click();
+        check(clicks == 1, "Wrapped native button did not activate");
+        root.update<Box>([](Box& next) { next.border_width = 2; next.background_color = 0xFFABCDEF; });
+        check(box->styleSheet().contains("2px solid") && box->styleSheet().contains("rgba(171, 205, 239, 255)"),
+            "Native Box style did not refresh");
+    }
+    root.destroy_tree();
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -294,6 +322,7 @@ int main(int argc, char** argv) {
         verify_native_console();
         verify_output_only_console();
         verify_table();
+        verify_box();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
