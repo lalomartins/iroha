@@ -97,6 +97,27 @@ Box{
 
 The child can be any Clockwork node, including a layout. It participates in normal node lookup, state subscriptions and event propagation through the Box. The Qt presentation uses a solid rounded border and ARGB background, with room for the border around the child.
 
+## Tabs
+
+`TabsContainer` contains `Tab` children. Each Tab is a WrapperOf with a single content node, and its shared `Name` Payload provides the text label. An optional `TabTitle` Payload identifies a Clockwork node or Composite that can supply a richer tab label.
+
+```cpp
+TabsContainer{.children = {
+    Tab{.name = "Common controls", .child = Column{.children = {
+        Button{.text = "Click me"},
+        Slider{.value = 0.5f},
+    }}},
+    Tab{.name = "Console", .title = Text{.text = "Console", .style = SimpleTextStyle::strong},
+        .child = TextConsole{}},
+}}
+```
+
+The optional `title` recipe realizes a separate title tree, referenced by `TabTitle::entity`. The tab owns a title tree created from a recipe, while an existing title node supplied through `Node::from_entity()` retains its original ownership. Its content remains the Tab's sole hierarchy child. A UIKit that supports custom tab headers can render the title entity. Otherwise, or if the title is absent, the `Name` value is used. Qt renders custom titles in its native tab bar.
+
+The container's `selected` property defaults to the first tab (index zero). `select_tab(container, index)` changes the live selection and emits `TabSelected` with the index and selected Tab Entity. An invalid or already selected index has no effect. Switching tabs preserves the live content trees and their state, including subscriptions and console output while a page is hidden.
+
+The gallery uses two tabs, Common controls and Console, sharing the same gallery state and event listeners.
+
 ## Interaction events
 
 Every Clockwork node can emit `InputEvent`. An Iroha listener on the node or an ancestor receives the event with its semantic `emitter` and `receiver`. The event carries the pointer or keyboard device type, on/off/move action, primary coordinates, pointer button masks, keyboard modifier mask, and a logical keysym and native keycode for keyboard events. `button` identifies the button that changed and `buttons` identifies all currently held buttons.

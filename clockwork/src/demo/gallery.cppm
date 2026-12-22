@@ -11,6 +11,7 @@ module;
 export module clockwork.ui.gallery;
 
 import clockwork.ui;
+import clockwork.ui.demo.counter;
 
 export namespace clockwork::ui::gallery {
 struct GalleryState {
@@ -71,7 +72,7 @@ const auto Gallery = Composite<GalleryState>{
         });
         console.print("Gallery console ready.");
 
-        return Row{.children = {Column{.children = {
+        return TabsContainer{.children = {Tab{.name = "Common controls", .child = Column{.children = {
             Row{.children = {
                 Text{.text = "Column"},
                 Column{.children = example_widgets()},
@@ -165,7 +166,9 @@ const auto Gallery = Composite<GalleryState>{
                     Input<>{.value = "Longer text.\n\nThis is a multi-line input.\n\nIt should wrap and scroll.", .lines = 5},
                 }},
             }},
-        }}, console}};
+            Separator{},
+            demo::CounterDemo(),
+        }}}, Tab{.name = "Console", .child = console}}};
     }
 };
 }

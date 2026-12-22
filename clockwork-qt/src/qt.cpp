@@ -38,6 +38,8 @@ module;
 #include <QStackedLayout>
 #include <QStyle>
 #include <QStyleOption>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QString>
 #include <QTextBrowser>
@@ -410,6 +412,66 @@ Rendered render_decorated_box(iroha::Entity entity, const RadioGroupView& group)
     return {std::move(rendered.widget), std::move(refresh)};
 }
 
+Rendered render_tabs(iroha::Entity entity, const RadioGroupView& group) {
+    auto widget = std::make_unique<QTabWidget>();
+    struct Page {
+        iroha::Entity tab;
+        std::function<void()> refresh;
+        iroha::Entity title;
+        std::function<void()> refresh_title;
+    };
+    std::vector<Page> pages;
+    for (auto tab : entity.children()) {
+        auto page = render(Node::from_entity(tab), group);
+        widget->addTab(page.widget.release(), QString{});
+        pages.push_back({tab, std::move(page.refresh)});
+    }
+    auto refresh = [entity, widget = widget.get(), pages = std::move(pages)]() mutable {
+        const auto* tabs = entity.get<TabsContainer>();
+        if (!tabs) return;
+        const QSignalBlocker blocker(widget);
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            auto& page = pages[i];
+            const auto index = static_cast<int>(i);
+            const auto* name = page.tab.get<Name>();
+            const auto label = name ? QString::fromStdString(name->value) : QString{};
+            auto title = tab_title_entity(page.tab);
+            if (title != page.title) {
+                if (auto* previous = widget->tabBar()->tabButton(index, QTabBar::LeftSide)) {
+                    widget->tabBar()->setTabButton(index, QTabBar::LeftSide, nullptr);
+                    previous->deleteLater();
+                }
+                page.title = title;
+                page.refresh_title = {};
+                if (title) {
+                    try {
+                        auto header = render(Node::from_entity(title));
+                        // The title is the native tab's label and clicks select the tab.
+                        header.widget->setAttribute(Qt::WA_TransparentForMouseEvents);
+                        widget->tabBar()->setTabButton(index, QTabBar::LeftSide, header.widget.release());
+                        page.refresh_title = std::move(header.refresh);
+                    } catch (const std::logic_error&) {
+                        // A title node unsupported by this adapter uses the Name.
+                    }
+                }
+            }
+            widget->setTabText(index, page.refresh_title ? QString{} : label);
+            widget->setTabToolTip(index, label);
+            widget->tabBar()->setAccessibleTabName(index, label);
+            if (page.refresh_title) page.refresh_title();
+            page.refresh();
+        }
+        if (!pages.empty() && tabs->selected < pages.size()) {
+            widget->setCurrentIndex(static_cast<int>(tabs->selected));
+        }
+    };
+    refresh();
+    QObject::connect(widget.get(), &QTabWidget::currentChanged, widget.get(), [entity](int index) {
+        if (index >= 0) select_tab(entity, static_cast<std::size_t>(index));
+    });
+    return {std::move(widget), std::move(refresh)};
+}
+
 template <typename Widget, typename Control>
 Rendered render_boolean(iroha::Entity entity) {
     auto widget = std::make_unique<Widget>();
@@ -766,6 +828,12 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
     }
     if (component.get_if<Box>()) {
         return render_decorated_box(entity, group);
+    }
+    if (component.get_if<TabsContainer>()) {
+        return render_tabs(entity, group);
+    }
+    if (component.get_if<Tab>()) {
+        return render_wrapper(entity, group, false);
     }
     if (component.get_if<Separator>()) {
         auto line = std::make_unique<QFrame>();

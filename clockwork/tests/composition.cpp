@@ -478,6 +478,41 @@ void verify_box() {
     check(!box.is_alive() && !slot.is_alive() && !button.is_alive(), "Destroying Box tree retained descendants");
 }
 
+void verify_tabs() {
+    const auto title = Composite<TestState>{.build = [](auto) -> Component {
+        return Text{.node_id = "header-label", .text = "Custom"};
+    }};
+    const auto tabs = Node{TabsContainer{.node_id = "tabs", .children = {
+        Tab{.node_id = "first", .name = "First", .child = Text{.node_id = "first-content", .text = "One"}},
+        Tab{.node_id = "second", .name = "Fallback", .title = title(),
+            .child = Text{.node_id = "second-content", .text = "Two"}},
+    }}}.create();
+    const auto first = find_node(tabs, "first");
+    const auto second = find_node(tabs, "second");
+    const auto header = second.get<TabTitle>()->entity;
+    const auto header_label = find_node(header, "header-label");
+    check(tabs.component<iroha::ParentOf>() && tabs.children().size() == 2
+        && first.component<iroha::WrapperOf>() && second.component<iroha::WrapperOf>()
+        && first.children().size() == 1 && second.children().size() == 1, "Tabs did not realize the intended hierarchy");
+    check(first.get<Name>()->value == "First" && !first.get<TabTitle>() && second.get<Name>()->value == "Fallback"
+        && header_label && tab_title_entity(second) == header, "Tab title or fallback Name was not materialized");
+    int events = 0;
+    tabs.listen<TabSelected>([&](const iroha::Event<TabSelected>& event) {
+        check(event.data->index == 1 && event.data->tab == second && tabs.get<TabsContainer>()->selected == 1,
+            "Tab selection event did not describe committed state");
+        ++events;
+    });
+    check(select_tab(tabs, 1) && !select_tab(tabs, 1) && !select_tab(tabs, 2) && events == 1,
+        "Invalid or repeated tab selection changed state");
+    int changes = 0;
+    tabs.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++changes; });
+    header_label.update<Text>([](Text& text) { text.set_text("Updated"); });
+    second.set(Name{"Renamed"});
+    check(changes >= 2 && second.get<Name>()->value == "Renamed", "Header updates did not invalidate the tabs");
+    tabs.destroy_tree();
+    check(!header.is_alive() && !header_label.is_alive(), "Owned tab title tree survived destruction");
+}
+
 }
 
 int main() {
@@ -491,6 +526,7 @@ int main() {
         verify_node_ids();
         verify_text_console();
         verify_box();
+        verify_tabs();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

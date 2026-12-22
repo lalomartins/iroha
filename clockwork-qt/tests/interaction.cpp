@@ -14,6 +14,8 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSlider>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QWidget>
@@ -311,6 +313,47 @@ void verify_box() {
     root.destroy_tree();
 }
 
+void verify_tabs() {
+    auto root = Node{TabsContainer{.children = {
+        Tab{.node_id = "common", .name = "Common controls", .child = Text{.text = "Controls"}},
+        Tab{.node_id = "console-tab", .name = "Console", .title = Text{.text = "Custom title"},
+            .child = TextConsole{.node_id = "console"}},
+    }}}.create();
+    const auto common = find_node(root, "common");
+    const auto console_tab = find_node(root, "console-tab");
+    const auto console = find_node(root, "console");
+    const auto title = console_tab.get<TabTitle>()->entity;
+    int selections = 0;
+    root.listen<TabSelected>([&](const iroha::Event<TabSelected>&) { ++selections; });
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(root);
+        window.resize(480, 320);
+        window.show();
+        QApplication::processEvents();
+        auto* native = window.findChild<QTabWidget*>();
+        check(native && native->count() == 2 && native->currentIndex() == 0
+            && native->tabText(0) == "Common controls", "Native tabs did not render fallback labels or initial selection");
+        auto* header = qobject_cast<QLabel*>(native->tabBar()->tabButton(1, QTabBar::LeftSide));
+        check(header && header->text() == "Custom title", "Native custom tab title missing");
+        auto* output = native->widget(1)->findChild<QTextBrowser*>();
+        console.get<TextConsole>()->print("While hidden");
+        native->setCurrentIndex(1);
+        check(root.get<TabsContainer>()->selected == 1 && selections == 1 && output
+            && output->toPlainText().contains("While hidden"), "Tab interaction or hidden content refresh failed");
+        check(select_tab(root, 0) && native->currentIndex() == 0 && selections == 2,
+            "Model selection did not update the native tabs");
+        common.set(Name{"Renamed"});
+        title.update<Text>([](Text& text) { text.set_text("Changed title"); });
+        check(native->tabText(0) == "Renamed" && header->text() == "Changed title", "Tab label refresh failed");
+        console_tab.set(TabTitle{});
+        check(native->tabText(1) == "Console" && !native->tabBar()->tabButton(1, QTabBar::LeftSide),
+            "Clearing custom title did not fall back to Name");
+    }
+    root.destroy_tree();
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -323,6 +366,7 @@ int main(int argc, char** argv) {
         verify_output_only_console();
         verify_table();
         verify_box();
+        verify_tabs();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

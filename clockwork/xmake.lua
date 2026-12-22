@@ -8,7 +8,7 @@ if not has_config("clockwork-sdk") then
         set_kind("static")
         set_default(false)
         add_files("src/demo/gallery.cppm", {public = true})
-        add_deps("clockwork")
+        add_deps("clockwork", "clockwork-counter-demo")
 
     target("clockwork-counter-demo")
         set_kind("static")

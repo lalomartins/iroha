@@ -35,11 +35,7 @@ int main(int argc, char** argv) {
     auto shared = std::make_shared<clockwork::ui::State<clockwork::ui::gallery::GalleryState>>(clockwork::ui::gallery::GalleryState{});
 
     auto host = clockwork::qt::Host{window};
-    host.set_root(clockwork::ui::Column{.children = {
-        clockwork::ui::gallery::Gallery.with(shared->entity()),
-        clockwork::ui::Separator{},
-        clockwork::ui::demo::CounterDemo(),
-    }});
+    host.set_root(clockwork::ui::gallery::Gallery.with(shared->entity()));
     window.show();
 
     return app.exec();

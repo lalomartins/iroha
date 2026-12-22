@@ -80,11 +80,12 @@ struct Observation {
 };
 
 template <typename T>
-Subscription listen_entity(iroha::Entity entity, std::function<void(const iroha::Event<T>&)> handler) {
+Subscription listen_entity(iroha::Entity entity, std::function<void(const iroha::Event<T>&)> handler,
+                           bool local_only = true) {
     auto lease = detail::own<Observation>(Observation{entity});
     lease->id = iroha::listen<T>(entity, [weak = std::weak_ptr<Observation>{lease},
-                                        handler = std::move(handler)](const iroha::Event<T>& event) {
-        if (!weak.expired() && event.emitter == event.receiver) {
+                                        handler = std::move(handler), local_only](const iroha::Event<T>& event) {
+        if (!weak.expired() && (!local_only || event.emitter == event.receiver)) {
             handler(event);
         }
     });
@@ -1009,6 +1010,100 @@ struct Box : detail::RequiredComponent {
     }
 };
 
+struct Name {
+    std::string value;
+    bool operator==(const Name&) const = default;
+};
+
+struct TabTitle {
+    iroha::Entity entity = iroha::Entity::None;
+    bool operator==(const TabTitle&) const = default;
+};
+
+[[nodiscard]] inline iroha::Entity tab_title_entity(iroha::Entity tab) {
+    const auto* title = tab.get<TabTitle>();
+    if (!title || !title->entity.get<Node>()) return iroha::Entity::None;
+    for (auto ancestor = tab; ancestor;) {
+        if (ancestor == title->entity) return iroha::Entity::None;
+        const auto* link = ancestor.get<iroha::Parent>();
+        ancestor = link && link->entity ? *link->entity : iroha::Entity::None;
+    }
+    return title->entity;
+}
+
+namespace detail {
+struct TreeOwner {
+    iroha::Entity entity;
+    ~TreeOwner() { iroha::destroy_tree(entity); }
+};
+}
+
+struct Tab : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    std::string name;
+    std::optional<Component> title;
+    detail::SingleChild child;
+    ComponentSubscriptions<Tab> subscriptions;
+
+    void mount_child(iroha::Entity entity, const std::any& source) {
+        if (!entity.get<Name>()) entity.add(Name{name});
+        child.realize(entity, source);
+        auto& runtime = *entity.get<WidgetRuntime>();
+        if (title) {
+            if (!title->entity()) {
+                auto owner = detail::own<detail::TreeOwner>();
+                owner->entity = title->realize({}, source).entity();
+                runtime.subscriptions.emplace_back(owner);
+                entity.add(TabTitle{owner->entity});
+            } else {
+                entity.add(TabTitle{title->entity()});
+            }
+            title.reset();
+        }
+        auto title_observation = detail::own<Subscription>();
+        auto connect_title = [entity, title_observation] {
+            *title_observation = {};
+            if (const auto header = tab_title_entity(entity)) {
+                *title_observation = detail::listen_entity<WidgetChanged>(header,
+                    [entity](const iroha::Event<WidgetChanged>&) { detail::widget_changed(entity); }, false);
+            }
+        };
+        connect_title();
+        runtime.subscriptions.emplace_back(title_observation);
+        runtime.subscriptions.push_back(detail::subscribe_entity<TabTitle>(entity,
+            [entity, connect_title](const StateUpdate<TabTitle>&) {
+                connect_title();
+                detail::widget_changed(entity);
+            }));
+        runtime.subscriptions.push_back(detail::subscribe_entity<Name>(entity,
+            [entity](const StateUpdate<Name>&) { detail::widget_changed(entity); }));
+    }
+};
+
+struct TabSelected {
+    std::size_t index;
+    iroha::Entity tab;
+};
+
+struct TabsContainer : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    std::size_t selected = 0;
+    std::vector<Component> children;
+    ComponentSubscriptions<TabsContainer> subscriptions;
+};
+
+// Tab selection is committed in the model so multiple presentations agree.
+inline bool select_tab(iroha::Entity entity, std::size_t index) {
+    auto* tabs = entity.get<TabsContainer>();
+    auto* runtime = entity.get<WidgetRuntime>();
+    auto children = entity.children();
+    if (!tabs || !runtime || runtime->presenting || index >= children.size() || tabs->selected == index) return false;
+    const auto tab = children[index];
+    entity.update<TabsContainer>([index](TabsContainer& next) { next.selected = index; });
+    if (entity.is_alive()) entity.emit(TabSelected{index, tab});
+    return true;
+}
+
 template <typename T>
 class CompositeContext {
 public:
@@ -1286,6 +1381,15 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
         widget.build_into(entity);
     }
     if constexpr (requires(T& target) { target.children; }) {
+        if constexpr (std::same_as<T, TabsContainer>) {
+            if (!entity.component<iroha::ParentOf>()) entity.add<iroha::ParentOf>();
+            for (const auto& child : widget.children) {
+                if (!child.template get_if<Tab>()) throw std::invalid_argument("TabsContainer requires Tab children");
+            }
+            if (!widget.children.empty() && widget.selected >= widget.children.size()) {
+                throw std::invalid_argument("Initial selected tab is out of range");
+            }
+        }
         for (auto& child : widget.children) child = child.realize(entity, source);
     }
     if constexpr (requires(T& target) { target.mount_child(entity, source); }) {
@@ -1304,13 +1408,6 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
     if constexpr (requires(T& target) { target.subscriptions.connect(entity, runtime); }) {
         widget.subscriptions.connect(entity, runtime);
     }
-}
-
-namespace detail {
-struct TreeOwner {
-    iroha::Entity entity;
-    ~TreeOwner() { iroha::destroy_tree(entity); }
-};
 }
 
 inline std::shared_ptr<CompositeMount> Node::mount() const {
