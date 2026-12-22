@@ -1,6 +1,6 @@
 module;
 
-// GCC 15 needs these headers visible when instantiating imported templates.
+// Some compilers need these headers visible when instantiating imported templates.
 #include <any>
 #include <cstdio>
 #include <functional>
