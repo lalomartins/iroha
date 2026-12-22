@@ -134,9 +134,9 @@ const auto Gallery = Composite<GalleryState>{
                         .children = {
                             Row{.children = {
                                 Text{.text = "Radio"},
-                                Radio{.value = 1, .text = "On"},
-                                Radio{.value = 0, .text = "Off"},
-                                Radio{.value = -1, .text = "Maybe"},
+                                Radio<int>{.value = 1, .text = "On"},
+                                Radio<int>{.value = 0, .text = "Off"},
+                                Radio<int>{.value = -1, .text = "Maybe"},
                             }},
                         },
                         .on_change = [set_toggle](int value) {

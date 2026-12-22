@@ -27,6 +27,11 @@ target("clockwork-qt-demo")
     else
         add_rules("qt.widgetapp")
     end
+    -- Xmake's Qt rule selects mainCRTStartup for the native linker, but
+    -- omits it when the Windows linker is invoked through Clang's driver.
+    if is_plat("windows") and is_config("toolchain", "clang") then
+        add_ldflags("-Wl,/ENTRY:mainCRTStartup", {force = true})
+    end
     set_default(false)
     add_files("demo/**.cpp")
     add_deps("clockwork-gallery", "clockwork-counter-demo")

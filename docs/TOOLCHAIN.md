@@ -24,6 +24,12 @@ xmake project -k compile_commands
 
 Do not migrate the repository to CMake just because a third-party library uses CMake internally. A package can use its upstream build system. Prefer reliable upstream libraries for hard infrastructure problems; do not reimplement Unicode algorithms or OS integration as an exercise.
 
+### Clang on Windows
+
+Use `xmake f -c --toolchain=clang` and regenerate the compilation database by building the targets you are editing. When using the MSVC-built Qt kit, the native Clang driver targets `x86_64-pc-windows-msvc` and uses the Microsoft C++ standard library and runtime. This preserves compatibility with the installed Qt binaries. Clang remains the compiler for the project sources.
+
+For editor support, use the clangd executable from the same LLVM installation as the compiler shown in `compile_commands.json`. Standalone LLVM includes both `clang++.exe` and `clangd.exe`. Zed can select an explicit clangd executable through its `lsp.clangd.binary.path` setting in a local `.zed/settings.json`. Switching compilers requires rebuilding module interfaces because their binary format is compiler-specific. Regenerate the compilation database with `xmake project -k compile_commands` if it still references the previous compiler.
+
 ## Publishing Clockwork for local consumers
 
 From Iroha, run `./publish-local.ps1` in PowerShell to build and install

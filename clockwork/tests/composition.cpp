@@ -352,7 +352,7 @@ void verify_node_ids() {
         Input<int>{.node_id = "integer-input"},
         Input<float>{.node_id = "float-input"},
         RadioGroup<int>{.node_id = "radio-group", .value = 1, .children = {
-            Radio{.node_id = "radio", .value = 1, .text = "One"}
+            Radio<int>{.node_id = "radio", .value = 1, .text = "One"}
         }},
         Slot{.node_id = "slot", .child = Text{.node_id = "old-child"}},
         Text{.node_id = ""},
