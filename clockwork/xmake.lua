@@ -3,7 +3,7 @@ target("clockwork")
     add_files("src/*.cppm", {public = true})
     add_deps("iroha")
 
-if not has_config("clockwork-sdk") then
+if not has_config("iroha-sdk") then
     target("clockwork-gallery")
         set_kind("static")
         set_default(false)

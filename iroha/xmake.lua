@@ -2,7 +2,7 @@ target("iroha")
     set_kind("static")
     add_files("src/*.cppm", {public = true})
 
-if not has_config("clockwork-sdk") then
+if not has_config("iroha-sdk") then
 target("iroha-helloworld")
     set_kind("binary")
     set_default(false)

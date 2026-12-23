@@ -38,7 +38,7 @@ any of these libraries. The script uses a separate Xmake configuration and defau
 x64 release. Use `-Platform`, `-Architecture`, `-Mode`, or
 `-ConfigureOptions` to select a different build or Qt kit.
 
-Consumers include `clockwork-packages.lua` from the SDK directory and use
+Consumers include `sdk-packages.lua` from the SDK directory and use
 `add_requires` and `add_packages` for the installed libraries. Xmake compiles
 the published module interfaces with the consumer's compiler. Build the SDK
 and consumer with compatible toolchains, runtime libraries, and Qt kits.

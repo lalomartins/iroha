@@ -1,4 +1,4 @@
-if not has_config("clockwork-sdk") then
+if not has_config("iroha-sdk") then
     add_requires("catch2 3.x")
 end
 
@@ -10,7 +10,7 @@ target("clockwork-qt")
     add_deps("clockwork")
     add_frameworks("QtWidgets", "QtGui", "QtCore")
 
-if not has_config("clockwork-sdk") then
+if not has_config("iroha-sdk") then
 target("clockwork-qt-tests")
     add_rules("qt.console")
     set_default(false)
