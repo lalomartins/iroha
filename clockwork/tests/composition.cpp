@@ -513,6 +513,43 @@ void verify_tabs() {
     check(!header.is_alive() && !header_label.is_alive(), "Owned tab title tree survived destruction");
 }
 
+void verify_navigation_slot() {
+    const auto history = iroha::Entity::create();
+    const auto item = iroha::Entity::create();
+    history.add<iroha::History>();
+    iroha::push_history(history, {"home"});
+    const auto mapped = Component{NavigationSlot{.history = history, .routes = {
+        {"home", Text{.node_id = "home"}}, {"details", Text{.node_id = "details"}}
+    }}}.create();
+    const auto dynamic = Component{NavigationSlot{.history = history,
+        .resolve = [](const iroha::HistoryEntry& entry) -> std::optional<Component> {
+            if (entry.entity) return Text{.node_id = "item", .text = std::to_string(entry.entity.value())};
+            return std::nullopt;
+        }}}.create();
+    const auto initial = find_node(mapped, "home");
+    check(initial && !find_node(dynamic, "item"), "Navigation did not mount initial history");
+    iroha::push_history(history, {"details", item});
+    const auto details = find_node(mapped, "details");
+    const auto item_node = find_node(dynamic, "item");
+    check(details && item_node && !initial.is_alive(), "Navigation did not replace previous subtree");
+    check(item_node.get<Text>()->text == std::to_string(item.value()), "Resolver lost entity binding");
+    iroha::push_history(history, {"details", item});
+    check(find_node(mapped, "details") == details, "Identical current route remounted");
+    iroha::replace_history(history, {"unknown"});
+    check(!details.is_alive() && !item_node.is_alive(), "Unknown route retained previous subtree");
+    iroha::pop_history(history);
+    check(find_node(mapped, "details") && find_node(dynamic, "item"), "Pop did not restore route");
+    iroha::pop_history(history);
+    iroha::pop_history(history);
+    check(!find_node(mapped, "home") && !find_node(dynamic, "item"), "Empty history retained a route");
+    mapped.destroy_tree();
+    dynamic.destroy_tree();
+    check(history.get<iroha::Observers>()->entries.empty(), "Navigation retained history observers after unmount");
+    iroha::push_history(history, {"home"});
+    history.destroy();
+    item.destroy();
+}
+
 }
 
 int main() {
@@ -527,6 +564,7 @@ int main() {
         verify_text_console();
         verify_box();
         verify_tabs();
+        verify_navigation_slot();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

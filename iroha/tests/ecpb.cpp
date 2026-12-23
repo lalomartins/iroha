@@ -1108,6 +1108,32 @@ void clone_templates() {
     world.destroy_tree();
 }
 
+void verify_history() {
+    const auto history = Entity::create();
+    const auto target = Entity::create();
+    history.add<History>();
+    int changes = 0;
+    history.observe<HistoryState>([&](const StateEvent<HistoryState>& event) {
+        check(event.data->current->entries == inspect_history(history).entries, "History event is not committed");
+        ++changes;
+    });
+    pop_history(history);
+    check(!inspect_history(history).current() && changes == 0, "Empty history changed");
+    replace_history(history, {"home"});
+    push_history(history, {"details", target});
+    check(inspect_history(history).current() == HistoryEntry{"details", target}, "History push lost entry");
+    replace_history(history, {"details", target});
+    replace_history(history, {"other"});
+    check(inspect_history(history).entries.size() == 2, "Replace changed depth");
+    pop_history(history);
+    check(inspect_history(history).current() == HistoryEntry{"home"}, "Pop did not restore previous entry");
+    pop_history(history);
+    check(!inspect_history(history).current() && changes == 5, "History emitted incorrect changes");
+    history.destroy();
+    check(target.is_alive(), "History owned its referenced entity");
+    target.destroy();
+}
+
 }
 
 int main() {
@@ -1133,6 +1159,7 @@ int main() {
         wrapper_hierarchy();
         clone_templates();
         handles();
+        verify_history();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

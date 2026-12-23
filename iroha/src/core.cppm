@@ -271,6 +271,28 @@ struct Observers {
 
 struct Observable {};
 
+struct HistoryEntry {
+    std::string path;
+    Entity entity = Entity::None;
+    bool operator==(const HistoryEntry&) const = default;
+};
+
+struct HistoryState {
+    std::vector<HistoryEntry> entries;
+    [[nodiscard]] std::optional<HistoryEntry> current() const {
+        if (entries.empty()) return std::nullopt;
+        return entries.back();
+    }
+    bool operator==(const HistoryState&) const = default;
+};
+
+struct History {
+    Behavior<void(const Component&, HistoryEntry)> push;
+    Behavior<void(const Component&)> pop;
+    Behavior<void(const Component&, HistoryEntry)> replace;
+    Behavior<HistoryState(const Component&)> inspect;
+};
+
 // Elapsed world time is independent of any particular calendar or wall clock.
 using WorldTime = std::chrono::duration<double, std::milli>;
 using WorldTimestamp = std::chrono::sys_time<WorldTime>;
@@ -1044,6 +1066,30 @@ Entity Entity::create() {
     return iroha::create_entity();
 }
 
+void push_history(Entity entity, HistoryEntry entry) {
+    auto* history = find_component<History>(entity);
+    if (!history) throw std::invalid_argument("Entity has no History");
+    component_behaviors<History>().push(*history, std::move(entry));
+}
+
+void pop_history(Entity entity) {
+    auto* history = find_component<History>(entity);
+    if (!history) throw std::invalid_argument("Entity has no History");
+    component_behaviors<History>().pop(*history);
+}
+
+void replace_history(Entity entity, HistoryEntry entry) {
+    auto* history = find_component<History>(entity);
+    if (!history) throw std::invalid_argument("Entity has no History");
+    component_behaviors<History>().replace(*history, std::move(entry));
+}
+
+[[nodiscard]] HistoryState inspect_history(Entity entity) {
+    auto* history = find_component<History>(entity);
+    if (!history) throw std::invalid_argument("Entity has no History");
+    return component_behaviors<History>().inspect(*history);
+}
+
 Entity Entity::create(Entity world) {
     auto entity = create();
     try {
@@ -1468,6 +1514,28 @@ namespace iroha::detail {
 const bool builtins_registered = [] {
     register_hierarchy();
     define(ComponentDefinition<Observable>{.shared = {require_payload<Observers>()}});
+    define(ComponentDefinition<History>{
+        .behaviors = {
+            .push = [](const Component& self, HistoryEntry entry) {
+                self.entity().update<HistoryState>([entry = std::move(entry)](HistoryState& state) {
+                    state.entries.push_back(entry);
+                });
+            },
+            .pop = [](const Component& self) {
+                self.entity().update<HistoryState>([](HistoryState& state) {
+                    if (!state.entries.empty()) state.entries.pop_back();
+                });
+            },
+            .replace = [](const Component& self, HistoryEntry entry) {
+                self.entity().update<HistoryState>([entry = std::move(entry)](HistoryState& state) {
+                    if (state.entries.empty()) state.entries.push_back(entry);
+                    else state.entries.back() = entry;
+                });
+            },
+            .inspect = [](const Component& self) { return *self.shared<HistoryState>(); }
+        },
+        .shared = {require_payload<HistoryState>()}
+    });
     define(ComponentDefinition<World>{});
     define(ComponentDefinition<EntityRegistry>{.owned = {require_payload<EntityRegistryState>()}});
     iroha::register_payload<WorldRef>();

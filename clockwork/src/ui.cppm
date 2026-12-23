@@ -6,6 +6,7 @@ module;
 #include <deque>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <type_traits>
@@ -996,6 +997,30 @@ struct Slot : detail::RequiredComponent {
     }
 };
 
+struct NavigationSlot : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    iroha::Entity history;
+    std::map<std::string, Component, std::less<>> routes;
+    iroha::Behavior<std::optional<Component>(const iroha::HistoryEntry&)> resolve;
+
+    [[nodiscard]] Component fallback() const {
+        if (!history.component<iroha::History>()) throw std::invalid_argument("NavigationSlot requires a History");
+        if (resolve && !routes.empty()) throw std::invalid_argument("NavigationSlot requires either routes or a resolver");
+        return Slot{}.watch(history, WholeState<iroha::HistoryState>{},
+            [routes = routes, resolve = resolve](Slot& slot, const StateUpdate<iroha::HistoryState>& event) {
+                auto current = event.current->current();
+                if (event.previous && event.previous->current() == current) return;
+                std::optional<Component> next;
+                if (current) {
+                    if (resolve) next = resolve(*current);
+                    else if (auto route = routes.find(current->path); route != routes.end()) next = route->second;
+                }
+                if (next) slot.set_child(std::move(*next));
+                else slot.clear();
+            });
+    }
+};
+
 struct Box : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::uint32_t border_color = 0x00000000;
@@ -1403,7 +1428,7 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             if (!ancestor || !ancestor->fallback_) break;
             if (++depth >= 32) throw std::logic_error("Clockwork fallback chain exceeds 32 steps");
         }
-        widget.fallback().realize(entity, source);
+        (void)widget.fallback().realize(entity, source);
     }
     if constexpr (requires(T& target) { target.subscriptions.connect(entity, runtime); }) {
         widget.subscriptions.connect(entity, runtime);
