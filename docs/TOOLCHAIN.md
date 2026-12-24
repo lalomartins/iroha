@@ -30,18 +30,29 @@ Use `xmake f -c --toolchain=clang` and regenerate the compilation database by bu
 
 For editor support, use the clangd executable from the same LLVM installation as the compiler shown in `compile_commands.json`. Standalone LLVM includes both `clang++.exe` and `clangd.exe`. Zed can select an explicit clangd executable through its `lsp.clangd.binary.path` setting in a local `.zed/settings.json`. Switching compilers requires rebuilding module interfaces because their binary format is compiler-specific. Regenerate the compilation database with `xmake project -k compile_commands` if it still references the previous compiler.
 
-## Publishing Clockwork for local consumers
+## Publishing the Iroha SDK for local consumers
 
-From Iroha, run `./publish-local.ps1` in PowerShell to build and install
-Iroha, Clockwork and its Qt adapter under `build/sdk`. Repeat after changing
-any of these libraries. The script uses a separate Xmake configuration and defaults to Windows
-x64 release. Use `-Platform`, `-Architecture`, `-Mode`, or
-`-ConfigureOptions` to select a different build or Qt kit.
+From Iroha, run `./publish-local.sh` on Linux or `./publish-local.ps1` in
+PowerShell to build and install Iroha, Clockwork, its Qt adapter, and Parlay
+under `build/sdk`. Repeat after changing any of these libraries. Both scripts
+use a separate Xmake configuration.
+
+The Bash script defaults to a native Linux release build with Clang. Use
+`-p`, `-a`, and `-m` to set the platform, architecture, and mode. Pass extra
+Xmake configure options after `--`, for example
+`./publish-local.sh -m debug -- --qt=/path/to/qt`.
+
+The PowerShell script defaults to Windows x64 release. Use `-Platform`,
+`-Architecture`, `-Mode`, or `-ConfigureOptions` to select a different build
+or Qt kit.
 
 Consumers include `sdk-packages.lua` from the SDK directory and use
 `add_requires` and `add_packages` for the installed libraries. Xmake compiles
 the published module interfaces with the consumer's compiler. Build the SDK
 and consumer with compatible toolchains, runtime libraries, and Qt kits.
+On Linux, configure the consumer with `xmake f --toolchain=clang -m release`
+and match the mode to the published SDK. For consumers that support it, set
+`IROHA_SDK` to the absolute path to Iroha's `build/sdk` directory.
 Yordai looks for the default SDK in the sibling Iroha checkout and accepts an
 absolute `IROHA_SDK` override.
 

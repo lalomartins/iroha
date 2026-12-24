@@ -1,7 +1,4 @@
 {
-    __meta__ = {
-        version = "1.0"
-    },
     ["android|arm64-v8a"] = {
         ["catch2 3.x#f56260b5"] = {
             repo = {
@@ -27,6 +24,35 @@
             },
             version = "v1.13.2"
         }
+    },
+    ["linux|x86_64"] = {
+        ["catch2 3.x#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "d1e6a5e13066aa07b51f58c46432554bb9fe1d4c",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v3.16.1"
+        },
+        ["cmake#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "d1e6a5e13066aa07b51f58c46432554bb9fe1d4c",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "4.5.1"
+        },
+        ["ninja#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "d1e6a5e13066aa07b51f58c46432554bb9fe1d4c",
+                url = "https://github.com/xmake-io/xmake-repo.git"
+            },
+            version = "v1.13.2"
+        }
+    },
+    __meta__ = {
+        version = "1.0"
     },
     ["mingw|x86_64"] = {
         ["catch2 3.x#f56260b5"] = {
