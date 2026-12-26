@@ -1,0 +1,20 @@
+# Iroha consumer source index
+
+Paths are relative to the Iroha producer checkout unless indicated otherwise. Search for the listed symbols before reading a module.
+
+| Need | File | Search anchors |
+|---|---|---|
+| ECPB API and behavior examples | `docs/ECPB.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, `require_payload`, `observe`, World and clock examples |
+| Entity, component, payload, events, factories, world, clock, registry, history | `iroha/src/core.cppm` | `class Entity`, `class Component`, `component_behaviors`, `StateEvent`, `after_events`, `struct Factory`, `WorldClock`, `HistoryState` |
+| Hierarchy and cleanup | `iroha/src/hierarchy.cppm` | `register_hierarchy`, `set_parent`, `set_child`, `children_of`, `destroy_tree` |
+| Iroha public module entry and semantic fixtures | `iroha/src/iroha.cppm`, `iroha/tests/ecpb.cpp` | Module re-exports, lifecycle, observation, clocks, `verify_history` |
+| Clockwork binding, UI DSL and runtime | `clockwork/src/ui.cppm` | `StateSource`, `RequiredComponent`, `ComponentSubscriptions`, widget names, `Node::populate`, `CompositeContext`, `Composite`, `find_node` |
+| Clockwork composition examples | `clockwork/src/demo/counter.cppm`, `clockwork/src/demo/gallery.cppm`, `clockwork/tests/composition.cpp` | Counter context and Slot, gallery control recipes, projected state, event routing, `verify_navigation_slot` |
+| Qt host and realization | `clockwork-qt/src/qt.cppm`, `clockwork-qt/src/qt.cpp` | `Host`, `render_content`, `render_wrapper`, `render_tabs`, input router |
+| Qt runnable example and interaction tests | `clockwork-qt/demo/main.cpp`, `clockwork-qt/tests/interaction.cpp` | Host lifetime, mounting, actual input and rendering checks |
+| Parlay authoring and execution | `parlay/src/parlay.cppm`, `docs/PARLAY.md` | `Node`, `Participants`, `Context`, `InteractionState`, `interaction`, `start_interaction`, `choose` |
+| Parlay examples and edge cases | `parlay/demo/main.cpp`, `parlay/tests/execution.cpp` | CLI presenter, example selector, branches, queued effects, stale choices, independent sessions |
+| SDK and target wiring | `publish-local.ps1`, `build-rules/sdk-packages.lua`, root and per-library `xmake.lua`, `docs/TOOLCHAIN.md` | `iroha-sdk`, install paths, packages, module scanning and toolchain |
+| Architecture and UI design boundaries | `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/CLOCKWORK.md` | Entity semantics, presentation separation, scope and deferred work |
+
+For a real consumer, use the app's own `xmake.lua` and tests as the integration reference. Find the module by declaration if the implementation is split across files.
