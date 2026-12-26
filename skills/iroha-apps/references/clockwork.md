@@ -1,0 +1,41 @@
+# Clockwork nodes
+
+Import `clockwork.ui` and use `clockwork::ui`. Builders are aggregate recipes. Set `.node_id` and use `find_node(root, id)` to retrieve a realized node's Entity, then `entity.get<WidgetType>()` for its payload. `Component` is an alias for the type-erased `Node`.
+
+## Containers and navigation
+
+| Node | Builder fields and operations |
+|---|---|
+| `Row`, `Column`, `Stack` | `.children = {...}`, `.visible`. Horizontal, vertical, and layered layouts respectively. |
+| `Table` | `.headers` is a list of column labels. `.children` contains cells in row-major order. |
+| `Separator` | Divider. |
+| `Box` | One `.child`, `.border_color`, `.background_color` (ARGB), `.border_width`, `.border_radius`. |
+| `Slot` | Optional initial `.child`. On the realized payload, use `set_child(node)`, `clear()`, `empty()`, or `child()`. Replacing or clearing destroys the old subtree. |
+| `NavigationSlot` | `.history` is an Iroha Entity with `History`. Supply `.routes = {{path, node}, ...}` or `.resolve` taking `const HistoryEntry&` and returning `std::optional<Component>`. Missing or unmatched entries leave the slot empty. |
+| `TabsContainer` | `.children` contains `Tab` nodes. `.selected` is the initial zero-based index, default `0`. Call `select_tab(entity, index)` to set the active tab. Listen for `TabSelected` with `index` and `tab`. |
+| `Tab` | `.name` is the header label. Optional `.title` supplies a custom header node where supported. `.child` is the single content node. |
+
+Use `TabsContainer` for switching among peer views within the same screen. Use `NavigationSlot` for history-backed routing and back navigation.
+
+```cpp
+TabsContainer{.node_id = "panels", .children = {
+    Tab{.name = "Inventory", .child = InventoryView()},
+    Tab{.name = "Map", .child = MapView()},
+}}
+```
+
+## Display and controls
+
+| Node | Builder fields and operations |
+|---|---|
+| `Text` | `.text`, `.style = SimpleTextStyle::title` or another style such as `normal`, `strong`, `header1`, `caption`. `set_text(string)`. |
+| `Button` | `.text`, `.on_click` (`void()`), `.enabled`. `activate()` dispatches activation on a realized button. |
+| `IconButton` | `.icon = Icons::back` or `Icons::forward`, `.label`, `.on_click`, `.enabled`. Also has `activate()`. |
+| `Toggle`, `Checkbox` | `.value` (`bool`), `.on_change(bool)`, `set(bool)`. |
+| `ProgressBar`, `Slider` | `.value` (`float`, 0–1), `set(float)` clamps to range. Slider also has `.on_change(float)`. |
+| `Input<>` | String `.value`, `.lines` (default `1`), `.on_change(string)`, `set(string)`. |
+| `Input<int>`, `Input<float>` | Numeric `.value`, `.min`, `.max`, `.on_change(T)`, `set(T)` clamps to range. |
+| `RadioGroup<T>`, `Radio<T>` | Group has `.value`, `.children`, `.on_change(T)`, `set(T)`. Each option has `.value` and `.text`. Use matching explicit types, such as `Radio<int>`. |
+| `TextConsole` | `.prompt`, `.placeholder`, `.history`, `.multiline`, `.show_input`. Chain `.on_submit(handler)` and `.completion(handler)`. On the payload use `print`, `warn`, `error`, `important`, `note`, `markdown`, `clear`, or `submit`. |
+
+Use `Composite<T>{.build = ...}` for reusable stateful recipes. See the main skill for state binding and the [source index](source-index.md) for targeted implementation or example lookups.
