@@ -85,7 +85,11 @@ Every required node recipe accepts an optional `.visible` flag, defaulting to tr
 Column{.visible = false, .children = {Text{.text = "Hidden"}}};
 ```
 
-Hiding a node affects presentation only: its live children, subscriptions and state are retained. Updating an existing `NodePresentation` payload with `entity.set(NodePresentation{.visible = true})` refreshes the presentation.
+Hiding a node affects presentation only: its live children, subscriptions and state are retained. Updating an existing `NodePresentation` payload with `entity.set(NodePresentation{.visible = true})` refreshes the presentation. The widget payload's fluent `.hide()` and `.show()` helpers update it as well: `hide()` creates the payload if absent and updates subscribers; `show()` only updates an existing payload and does nothing when the payload is absent. Both helpers can also be chained on recipes.
+
+```cpp
+find_node(root, "label").get<Text>()->hide();
+```
 
 ## Observable state and bindings
 

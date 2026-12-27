@@ -620,12 +620,41 @@ void verify_node_presentation() {
         "Visible node without .visible should omit the NodePresentation payload");
     int refreshes = 0;
     root.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++refreshes; });
-    iroha::set<NodePresentation>(hidden, NodePresentation{.visible = true});
-    check(hidden.get<NodePresentation>()->visible && refreshes == 1,
-        "Updating NodePresentation did not signal a presentation refresh");
-    iroha::set<NodePresentation>(hidden, NodePresentation{.visible = true});
-    check(refreshes == 1, "Equal NodePresentation replacement signaled a refresh");
+    auto* shown = visible.get<Button>();
+    shown->show();
+    check(!visible.get<NodePresentation>() && refreshes == 0,
+        "show() created a NodePresentation payload or refreshed when absent");
+    shown->hide();
+    check(visible.get<NodePresentation>() && !visible.get<NodePresentation>()->visible && refreshes == 1,
+        "hide() did not add a hidden NodePresentation payload or signal a refresh");
+    shown->hide();
+    check(refreshes == 1, "Repeated hide() signaled another refresh");
+    shown->show();
+    check(visible.get<NodePresentation>()->visible && refreshes == 2,
+        "show() did not make an existing NodePresentation payload visible");
+    auto* hidden_widget = hidden.get<Text>();
+    hidden_widget->show();
+    check(hidden.get<NodePresentation>()->visible && refreshes == 3,
+        "show() did not update an existing hidden payload");
+    hidden_widget->hide();
+    check(!hidden.get<NodePresentation>()->visible && refreshes == 4,
+        "hide() did not update an existing visible payload");
+    iroha::set<NodePresentation>(hidden, NodePresentation{.visible = false});
+    check(refreshes == 4, "Equal NodePresentation replacement signaled a refresh");
     root.destroy_tree();
+
+    auto recipe_hidden = Node{Text{.node_id = "recipe-hidden", .text = "Hidden"}.hide()}.create();
+    check(recipe_hidden.get<NodePresentation>() && !recipe_hidden.get<NodePresentation>()->visible,
+        "Recipe hide() did not materialize a hidden NodePresentation payload");
+    auto recipe_visible = Node{Text{.text = "Visible"}.show()}.create();
+    check(!recipe_visible.get<NodePresentation>(),
+        "Recipe show() created a NodePresentation payload when absent");
+    auto recipe_restored = Node{Text{.text = "Restored"}.hide().show()}.create();
+    check(recipe_restored.get<NodePresentation>() && recipe_restored.get<NodePresentation>()->visible,
+        "Recipe show() did not restore an existing visibility setting");
+    recipe_hidden.destroy_tree();
+    recipe_visible.destroy_tree();
+    recipe_restored.destroy_tree();
 }
 
 }

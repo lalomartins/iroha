@@ -40,7 +40,7 @@ Rows and Columns read sizing from their children; Tables use cell sizing to size
 
 ## Visibility
 
-Every required node recipe accepts optional `.visible` (default `true`). Setting it creates a shared `NodePresentation` payload; an absent payload means the node is visible. Update an existing payload with `entity.set(NodePresentation{.visible = false})` to show or hide the node reactively. Hidden nodes keep their live children and state.
+Every required node recipe accepts optional `.visible` (default `true`). Setting it creates a shared `NodePresentation` payload; an absent payload means the node is visible. Update an existing payload with `entity.set(NodePresentation{.visible = false})` to show or hide the node reactively. On live widget payloads, `.hide()` adds the payload if absent and updates subscribers, while `.show()` updates an existing payload and does nothing when absent; both also chain on recipes. Hidden nodes keep their live children and state.
 
 ## Display and controls
 

@@ -353,6 +353,40 @@ namespace clockwork::ui::detail {
 
 struct RequiredComponent {
     std::optional<LayoutSizing> layout_sizing;
+    iroha::Entity owner = iroha::Entity::None;
+
+    template <typename Self>
+    decltype(auto) show(this Self&& target) {
+        if (target.owner) {
+            if (iroha::is_alive(target.owner)) {
+                if (auto* presentation = iroha::get<NodePresentation>(target.owner);
+                    presentation && !presentation->visible) {
+                    iroha::set<NodePresentation>(target.owner, NodePresentation{.visible = true});
+                }
+            }
+        } else if constexpr (requires { target.visible; }) {
+            if (target.visible) target.visible = true;
+        }
+        return std::forward<Self>(target);
+    }
+
+    template <typename Self>
+    decltype(auto) hide(this Self&& target) {
+        if (target.owner) {
+            if (iroha::is_alive(target.owner)) {
+                if (!iroha::get<NodePresentation>(target.owner)) {
+                    iroha::create_payload<NodePresentation>(target.owner, NodePresentation{});
+                }
+                if (auto* presentation = iroha::get<NodePresentation>(target.owner);
+                    presentation && presentation->visible) {
+                    iroha::set<NodePresentation>(target.owner, NodePresentation{.visible = false});
+                }
+            }
+        } else if constexpr (requires { target.visible; }) {
+            target.visible = false;
+        }
+        return std::forward<Self>(target);
+    }
 
     template <typename Self>
     decltype(auto) shrink(this Self&& target) {
@@ -1440,6 +1474,7 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
     auto& runtime = iroha::create_payload<WidgetRuntime>(entity);
     runtime.source = source;
     auto& widget = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
+    widget.owner = entity;
     if constexpr (requires { widget.node_id.reset(); }) {
         widget.node_id.reset();
     }
@@ -1494,8 +1529,9 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             }));
     }
     runtime.subscriptions.push_back(detail::subscribe_entity<T>(entity, [entity](const StateUpdate<T>&) {
-        if constexpr (clickable || console) {
-            if (auto* current = iroha::get<T>(entity)) current->entity = entity;
+        if (auto* current = iroha::get<T>(entity)) {
+            current->owner = entity;
+            if constexpr (clickable || console) current->entity = entity;
         }
         detail::widget_changed(entity);
     }));

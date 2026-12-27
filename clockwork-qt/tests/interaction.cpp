@@ -139,7 +139,7 @@ void verify_input_events() {
         auto labels = window.findChildren<QLabel*>();
         auto* hidden_label = labels.back();
         check(hidden_label->text() == "Hidden" && !hidden_label->isVisible(), "Hidden sequence was shown");
-        hidden.set(NodePresentation{.visible = true});
+        hidden.get<Column>()->show();
         QApplication::processEvents();
         check(hidden_label->isVisible(), "NodePresentation did not make the node visible");
     }
@@ -170,13 +170,30 @@ void verify_node_presentation() {
         check(!hidden_label->isVisible() && !hidden_button->isVisible() && default_label->isVisible(),
             "NodePresentation did not hide arbitrary nodes or default to visible");
         const auto hidden_text = find_node(root, "hidden-text");
-        hidden_text.set(NodePresentation{.visible = true});
+        hidden_text.get<Text>()->show();
         QApplication::processEvents();
-        check(hidden_label->isVisible(), "Text node did not become visible on NodePresentation update");
+        check(hidden_label->isVisible(), "Text node did not become visible on show()");
+        hidden_text.get<Text>()->hide();
+        QApplication::processEvents();
+        check(!hidden_label->isVisible(), "Text node did not become hidden on hide()");
         const auto hidden_button_entity = find_node(root, "hidden-button");
-        hidden_button_entity.set(NodePresentation{.visible = true});
+        hidden_button_entity.get<Button>()->show();
         QApplication::processEvents();
-        check(hidden_button->isVisible(), "Button node did not become visible on NodePresentation update");
+        check(hidden_button->isVisible(), "Button node did not become visible on show()");
+        const auto default_entity = find_node(root, "default-text");
+        default_entity.get<Text>()->show();
+        QApplication::processEvents();
+        check(default_label->isVisible() && !default_entity.get<NodePresentation>(),
+            "show() on an absent payload changed visibility or created a payload");
+        default_entity.get<Text>()->hide();
+        QApplication::processEvents();
+        check(!default_label->isVisible() && default_entity.get<NodePresentation>()
+            && !default_entity.get<NodePresentation>()->visible,
+            "hide() did not add a hidden payload");
+        default_entity.get<Text>()->show();
+        QApplication::processEvents();
+        check(default_label->isVisible() && default_entity.get<NodePresentation>()->visible,
+            "show() did not restore visibility");
     }
     root.destroy_tree();
 }
