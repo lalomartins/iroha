@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Install compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
+
+      - name: Configure
+        run: xmake f -c -p linux -a x64 -m release --toolchain=clang --qt="$QT_ROOT_DIR"
+
+      - name: Build tests
+        run: xmake build iroha-tests parlay-tests clockwork-tests clockwork-qt-tests
+
+      - name: Run tests
+        run: xmake test -v
