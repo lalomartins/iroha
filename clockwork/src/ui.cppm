@@ -301,6 +301,10 @@ struct NodeId {
 
 struct Clicked {};
 
+struct LinkClicked {
+    std::string url;
+};
+
 enum class InputDeviceType { pointer, keyboard };
 enum class InputAction { on, off, move };
 enum class PointerButton : std::uint32_t { left = 1, right = 2, middle = 4, back = 8, forward = 16 };

@@ -116,7 +116,7 @@ The optional `title` recipe realizes a separate title tree, referenced by `TabTi
 
 The container's `selected` property defaults to the first tab (index zero). `select_tab(container, index)` changes the live selection and emits `TabSelected` with the index and selected Tab Entity. An invalid or already selected index has no effect. Switching tabs preserves the live content trees and their state, including subscriptions and console output while a page is hidden.
 
-The gallery uses three tabs—Common controls, Console and Rich Text—sharing the same gallery state and event listeners.
+The gallery uses four tabs: Common controls, Console, Rich Text and Event Handling, sharing the same gallery state and event listeners.
 
 ## RichText
 
@@ -128,7 +128,7 @@ RichText{.node_id = "journal"}.watch(JournalMarkdown{}, [](RichTextContent& cont
 });
 ```
 
-The Qt realization uses `QTextBrowser` with Qt's GitHub-dialect Markdown reader and HTML disabled. CommonMark formatting, tables, task lists, strikethrough and underline are supported. Image syntax is not supported yet and is replaced by its alt text. Links do not navigate. Replacing or updating the `RichTextContent` payload refreshes the presentation, while equal replacements are silent.
+The Qt realization uses `QTextBrowser` with Qt's GitHub-dialect Markdown reader and HTML disabled. CommonMark formatting, tables, task lists, strikethrough and underline are supported. Image syntax is not supported yet and is replaced by its alt text. Clicking a link emits `LinkClicked` on the `RichText` node with the target URL in `url`; links do not navigate. Replacing or updating the `RichTextContent` payload refreshes the presentation, while equal replacements are silent.
 
 ## Interaction events
 
@@ -147,7 +147,7 @@ Qt supplies coordinates in host-window logical pixels with `z = 0`, mouse events
 
 Sequences (`Row`, `Column`, `Stack`) support a reactive `visible` property. Hidden sequences retain their live child nodes and their state.
 
-Semantic activation of an enabled `Button` or `IconButton` emits a `Clicked` event on its Entity. Input controls and radio groups emit `InputChanged<T>`, whose data contains the proposed input value. The events follow Iroha's normal parent propagation, so a UI root can listen for interactions and trigger actions on other Entities.
+Semantic activation of an enabled `Button` or `IconButton` emits a `Clicked` event on its Entity. Input controls and radio groups emit `InputChanged<T>`, whose data contains the proposed input value. Clicking a rendered Markdown link in a `RichText` or `TextConsole` node emits `LinkClicked` on that node with the link URL in `url`; links do not navigate on their own. The events follow Iroha's normal parent propagation, so a UI root can listen for interactions and trigger actions on other Entities.
 
 ```cpp
 iroha::listen<Clicked>(ui_root, [game](const iroha::Event<Clicked>& event) {
@@ -193,6 +193,6 @@ if (auto* console = find_node(root, "console").get<TextConsole>()) {
 
 For log and event viewers, use `TextConsole{.show_input = false}` to omit the entire input row, including the prompt and Send button. Input history records consecutive identical submissions only once. Each submission still emits its own event.
 
-The Qt realization uses `QTextBrowser` for selectable, styled output and a separate editor for input. It follows appended output while scrolled to the bottom and preserves the position when reading earlier entries. Enter submits single-line input; multiline input uses Enter for newlines and Ctrl+Enter to submit. The Send button works in either mode. Up and Down recall history (Ctrl+Up and Ctrl+Down in multiline mode), and Tab cycles through completion candidates when configured.
+The Qt realization uses `QTextBrowser` for selectable, styled output and a separate editor for input. It follows appended output while scrolled to the bottom and preserves the position when reading earlier entries. Enter submits single-line input; multiline input uses Enter for newlines and Ctrl+Enter to submit. The Send button works in either mode. Up and Down recall history (Ctrl+Up and Ctrl+Down in multiline mode), and Tab cycles through completion candidates when configured. Markdown links in output emit `LinkClicked` from the console node.
 
-The gallery includes a TextConsole that echoes input in note style, watches the entire gallery state, and listens for the demo button's `Clicked` event by matching its node ID. State changes and button clicks are printed in human-readable form.
+The gallery includes a TextConsole that echoes input in note style, watches the entire gallery state, and listens for the demo button's `Clicked` event by matching its node ID. State changes and button clicks are printed in human-readable form. The Rich Text tab demonstrates live Markdown editing and counts `LinkClicked` events from its preview; the Event Handling tab holds the counter demo.

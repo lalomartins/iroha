@@ -17,6 +17,7 @@ export namespace clockwork::ui::gallery {
 struct GalleryState {
     float progress = 0.5f;
     bool toggle = true;
+    int links_clicked = 0;
     std::string markdown =
         "# Journal\n\n"
         "Write **Markdown** here and the preview updates live.\n\n"
@@ -25,13 +26,14 @@ struct GalleryState {
         "| Rope | 2 |\n"
         "| Lamp oil | 1 |\n\n"
         "- Explore the old road\n"
-        "- Ask about the ferry\n";
+        "- Ask about the [ferry schedule](https://example.com/ferry)\n";
 
     bool operator==(const GalleryState&) const = default;
 };
 
 using ProgressM = StateMember<&GalleryState::progress>;
 using ToggleM = StateMember<&GalleryState::toggle>;
+using LinksClickedM = StateMember<&GalleryState::links_clicked>;
 using MarkdownM = StateMember<&GalleryState::markdown>;
 
 const auto Gallery = Composite<GalleryState>{
@@ -55,6 +57,13 @@ const auto Gallery = Composite<GalleryState>{
                 if (auto* console = find_node(gallery, "console").get<TextConsole>()) {
                     console->print("Button clicked!");
                 }
+            }
+        });
+        gallery.listen<LinkClicked>([gallery, context](const iroha::Event<LinkClicked>& event) {
+            if (event.emitter == find_node(gallery, "rich-text")) {
+                context.update([](GalleryState& current) {
+                    ++current.links_clicked;
+                });
             }
         });
 
@@ -176,8 +185,6 @@ const auto Gallery = Composite<GalleryState>{
                     Input<>{.value = "Longer text.\n\nThis is a multi-line input.\n\nIt should wrap and scroll.", .lines = 5},
                 }},
             }},
-            Separator{},
-            demo::CounterDemo(),
         }}}, Tab{.name = "Console", .child = console},
         Tab{.node_id = "rich-text-tab", .name = "Rich Text", .child = Column{.children = {
             Row{.children = {
@@ -190,6 +197,14 @@ const auto Gallery = Composite<GalleryState>{
                 Text{.text = "Markdown source"},
                 Input<>{.node_id = "rich-text-source", .lines = 10}.bind_two_way(MarkdownM{}, context),
             }},
+            Row{.children = {
+                Text{.node_id = "links-clicked"}.watch(LinksClickedM{}, [](Text& target, int count) {
+                    target.set_text("Links clicked " + std::to_string(count) + " times");
+                }),
+            }},
+        }}},
+        Tab{.node_id = "event-handling-tab", .name = "Event Handling", .child = Column{.children = {
+            demo::CounterDemo(),
         }}}}};
     }
 };

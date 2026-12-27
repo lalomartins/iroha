@@ -20,6 +20,7 @@
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QTextTable>
+#include <QUrl>
 #include <QWidget>
 
 import clockwork.ui;
@@ -156,6 +157,11 @@ void verify_native_console() {
             return std::vector<std::string>{value + " one", value + " two"};
         })}.create();
     auto* console = entity.get<TextConsole>();
+    std::vector<std::string> links;
+    entity.listen<LinkClicked>([&](const iroha::Event<LinkClicked>& event) {
+        check(event.emitter == entity, "Wrong console link emitter");
+        links.push_back(event.data->url);
+    });
     console->print("<b>literal</b>");
     console->markdown("**bold**");
     {
@@ -172,6 +178,10 @@ void verify_native_console() {
             && !output->toPlainText().contains("**bold**"), "Console did not distinguish plain and Markdown output");
         auto bold = output->document()->find("bold");
         check(!bold.isNull() && bold.charFormat().fontWeight() >= QFont::Bold, "Markdown formatting was lost");
+        console->markdown("[Docs](https://example.com/docs)");
+        output->anchorClicked(QUrl("https://example.com/docs"));
+        check(links == std::vector<std::string>{"https://example.com/docs"},
+            "Console Markdown link did not emit LinkClicked");
         console->warn("warning");
         console->error("error");
         console->note("note");
@@ -324,7 +334,13 @@ void verify_rich_text() {
         "| Item | Count |\n"
         "| --- | ---: |\n"
         "| Rope | 2 |\n\n"
+        "[Ferry](https://example.com/ferry)\n\n"
         "![Local image](missing.png)\n"});
+    std::vector<std::string> links;
+    entity.listen<LinkClicked>([&](const iroha::Event<LinkClicked>& event) {
+        check(event.emitter == entity && event.receiver == entity, "Wrong RichText link event route");
+        links.push_back(event.data->url);
+    });
     {
         QWidget window;
         clockwork::qt::Host host(window);
@@ -359,6 +375,9 @@ void verify_rich_text() {
                 }
             }
         }
+        browser->anchorClicked(QUrl("https://example.com/ferry"));
+        check(links == std::vector<std::string>{"https://example.com/ferry"},
+            "RichText link click did not emit LinkClicked with its URL");
         entity.set(RichTextContent{.markdown_source = "## Updated\n\nLive *editing*."});
         const auto updated = browser->toPlainText();
         check(updated.contains("Updated") && updated.contains("Live editing.")
@@ -377,12 +396,39 @@ void verify_gallery_rich_text() {
         window.show();
         QApplication::processEvents();
         auto* tabs = window.findChild<QTabWidget*>();
-        check(tabs && tabs->count() == 3, "Gallery tabs missing");
-        int rich_tab = -1;
-        for (int index = 0; index < tabs->count(); ++index) {
-            if (tabs->tabText(index) == QStringLiteral("Rich Text")) rich_tab = index;
+        check(tabs && tabs->count() == 4, "Gallery tabs missing");
+        const auto find_tab = [tabs](const QString& name) {
+            for (int index = 0; index < tabs->count(); ++index) {
+                if (tabs->tabText(index) == name) return index;
+            }
+            return -1;
+        };
+        const int common_tab = find_tab(QStringLiteral("Common controls"));
+        const int console_tab = find_tab(QStringLiteral("Console"));
+        const int rich_tab = find_tab(QStringLiteral("Rich Text"));
+        const int event_tab = find_tab(QStringLiteral("Event Handling"));
+        check(common_tab >= 0 && console_tab >= 0 && rich_tab >= 0 && event_tab >= 0,
+            "Gallery tab missing");
+        for (auto* label : tabs->widget(common_tab)->findChildren<QLabel*>()) {
+            check(!label->text().startsWith(QStringLiteral("Button clicked")),
+                "Gallery counter remained on the Common controls tab");
         }
-        check(rich_tab >= 0, "Gallery Rich Text tab missing");
+        tabs->setCurrentIndex(event_tab);
+        QApplication::processEvents();
+        auto* event_page = tabs->widget(event_tab);
+        QPushButton* increment = nullptr;
+        for (auto* button : event_page->findChildren<QPushButton*>()) {
+            if (button->text() == QStringLiteral("Increment")) increment = button;
+        }
+        check(increment, "Gallery Event Handling tab missing the counter");
+        QLabel* counter_label = nullptr;
+        for (auto* label : event_page->findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("Button clicked 0 times")) counter_label = label;
+        }
+        check(counter_label, "Gallery Event Handling tab missing the counter label");
+        increment->click();
+        check(counter_label->text() == QStringLiteral("Button clicked 1 times"),
+            "Gallery counter did not update on the Event Handling tab");
         tabs->setCurrentIndex(rich_tab);
         QApplication::processEvents();
         auto* page = tabs->widget(rich_tab);
@@ -391,6 +437,15 @@ void verify_gallery_rich_text() {
         check(browser && editor, "Gallery Rich Text controls missing");
         check(browser->toPlainText().contains("Journal") && editor->toPlainText().contains("# Journal"),
             "Gallery Rich Text initial content missing");
+        QLabel* links_label = nullptr;
+        for (auto* label : page->findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("Links clicked 0 times")) links_label = label;
+        }
+        check(links_label, "Gallery links-clicked row missing");
+        browser->anchorClicked(QUrl("https://example.com/ferry"));
+        QApplication::processEvents();
+        check(links_label->text() == QStringLiteral("Links clicked 1 times"),
+            "Gallery LinkClicked did not update the links-clicked row");
         editor->setPlainText("# Updated\n\n| A | B |\n| --- | --- |\n| 1 | 2 |");
         QApplication::processEvents();
         check(browser->toPlainText().contains("Updated") && !browser->toPlainText().contains("# Updated")

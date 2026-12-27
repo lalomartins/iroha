@@ -51,6 +51,7 @@ module;
 #include <QTextFormat>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVariant>
 #include <QWidget>
 
@@ -656,6 +657,15 @@ private:
     std::size_t candidate_ = 0;
 };
 
+void connect_link_clicks(QTextBrowser& browser, iroha::Entity entity) {
+    QObject::connect(&browser, &QTextBrowser::anchorClicked, &browser, [entity](const QUrl& url) {
+        if (!entity.is_alive()) return;
+        auto* runtime = iroha::get<WidgetRuntime>(entity);
+        if (!runtime || runtime->presenting) return;
+        entity.emit(LinkClicked{url.toString().toStdString()});
+    });
+}
+
 void append_console_entry(QTextBrowser& browser, const ConsoleEntry& entry, bool first) {
     QTextCursor cursor(browser.document());
     cursor.movePosition(QTextCursor::End);
@@ -693,6 +703,7 @@ Rendered render_console(iroha::Entity entity) {
     output->setOpenLinks(false);
     output->setOpenExternalLinks(false);
     output->setAccessibleName(QStringLiteral("Console output"));
+    connect_link_clicks(*output, entity);
     layout->addWidget(output, 1);
     if (console.show_input) {
         auto* input_row = new QHBoxLayout();
@@ -827,6 +838,7 @@ Rendered render_rich_text(iroha::Entity entity) {
     widget->setOpenExternalLinks(false);
     widget->setAccessibleName(QStringLiteral("Rich text"));
     widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    connect_link_clicks(*widget, entity);
     auto refresh = [browser = widget.get(), entity, last = std::optional<std::string>{}]() mutable {
         const auto* content = iroha::get<RichTextContent>(entity);
         if (!content || (last && *last == content->markdown_source)) return;
