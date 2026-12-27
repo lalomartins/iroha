@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <QApplication>
+#include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -298,6 +299,54 @@ void verify_table() {
     root.destroy_tree();
 }
 
+void verify_layout_sizing() {
+    auto root = Node{Column{.children = {
+        Row{.node_id = "sizing-row", .children = {
+            Text{.node_id = "fixed-cell", .text = "Fixed"}.fixed(120.f),
+            Text{.node_id = "min-cell", .text = "Min"}.shrink(),
+            Text{.node_id = "grow-cell", .text = "Grow"}.grow(),
+            Text{.node_id = "weight-cell", .text = "Weight"}.grow(2.f),
+        }},
+        Table{.headers = {"Label", "Fixed", "Value"}, .children = {
+            Text{.node_id = "table-shrink", .text = "Name"}.shrink(),
+            Text{.node_id = "table-fixed", .text = "Placeholder"}.fixed(90.f),
+            Input<>{.value = "Ferry"},
+        }},
+    }}}.create();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(root);
+        window.resize(660, 320);
+        window.show();
+        QApplication::processEvents();
+        const auto find_label = [&](const char* text) -> QLabel* {
+            for (auto* widget : window.findChildren<QLabel*>()) {
+                if (widget->text() == QString::fromUtf8(text)) return widget;
+            }
+            return nullptr;
+        };
+        auto* fixed_widget = find_label("Fixed");
+        auto* grow_widget = find_label("Grow");
+        auto* weight_widget = find_label("Weight");
+        check(fixed_widget && grow_widget && weight_widget, "Layout sizing labels missing");
+        check(fixed_widget->width() == 120, "Fixed sizing did not set the widget extent");
+        check(weight_widget->width() > grow_widget->width(), "Weight sizing did not allocate proportionally");
+        auto* table = window.findChild<QTableWidget*>();
+        check(table && table->columnCount() == 3
+            && table->horizontalHeader()->sectionResizeMode(0) == QHeaderView::Fixed
+            && table->horizontalHeader()->sectionResizeMode(1) == QHeaderView::Fixed
+            && table->horizontalHeader()->sectionResizeMode(2) == QHeaderView::Stretch
+            && table->columnWidth(1) == 90,
+            "Table did not apply child column sizing");
+        auto fixed_entity = find_node(root, "fixed-cell");
+        fixed_entity.set(LayoutSizing{.mode = SizingMode::dp, .value = 80.f});
+        QApplication::processEvents();
+        check(fixed_widget->width() == 80, "Updating LayoutSizing did not resize the widget");
+    }
+    root.destroy_tree();
+}
+
 void verify_box() {
     int clicks = 0;
     auto root = Node{Box{.border_color = 0xFF123456, .border_width = 4, .border_radius = 12,
@@ -409,6 +458,17 @@ void verify_gallery_rich_text() {
         const int event_tab = find_tab(QStringLiteral("Event Handling"));
         check(common_tab >= 0 && console_tab >= 0 && rich_tab >= 0 && event_tab >= 0,
             "Gallery tab missing");
+        auto* common_table = tabs->widget(common_tab)->findChild<QTableWidget*>();
+        check(common_table && common_table->columnCount() == 2
+            && common_table->horizontalHeader()->sectionResizeMode(0) == QHeaderView::Fixed
+            && common_table->horizontalHeader()->sectionResizeMode(1) == QHeaderView::Stretch,
+            "Gallery Common controls table did not set its label column to min");
+        const auto rich_tab_entity = find_node(gallery, "rich-text-tab");
+        const auto rich_children = rich_tab_entity.children().front().children();
+        check(rich_children.size() == 3, "Gallery Rich Text rows missing");
+        const auto counter_row = rich_children[2];
+        check(counter_row.get<LayoutSizing>() && counter_row.get<LayoutSizing>()->mode == SizingMode::min,
+            "Gallery Rich Text counter row did not use min sizing");
         for (auto* label : tabs->widget(common_tab)->findChildren<QLabel*>()) {
             check(!label->text().startsWith(QStringLiteral("Button clicked")),
                 "Gallery counter remained on the Common controls tab");
@@ -507,6 +567,7 @@ int main(int argc, char** argv) {
         verify_native_console();
         verify_output_only_console();
         verify_table();
+        verify_layout_sizing();
         verify_box();
         verify_rich_text();
         verify_gallery_rich_text();

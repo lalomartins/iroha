@@ -305,6 +305,15 @@ struct LinkClicked {
     std::string url;
 };
 
+enum class SizingMode { min, max, dp, weight };
+
+struct LayoutSizing {
+    SizingMode mode = SizingMode::max;
+    float value = 0.f;
+
+    bool operator==(const LayoutSizing&) const = default;
+};
+
 enum class InputDeviceType { pointer, keyboard };
 enum class InputAction { on, off, move };
 enum class PointerButton : std::uint32_t { left = 1, right = 2, middle = 4, back = 8, forward = 16 };
@@ -337,6 +346,32 @@ struct ConsoleSubmitted {
 namespace clockwork::ui::detail {
 
 struct RequiredComponent {
+    std::optional<LayoutSizing> layout_sizing;
+
+    template <typename Self>
+    decltype(auto) shrink(this Self&& target) {
+        target.layout_sizing = LayoutSizing{.mode = SizingMode::min};
+        return std::forward<Self>(target);
+    }
+
+    template <typename Self>
+    decltype(auto) grow(this Self&& target) {
+        target.layout_sizing = LayoutSizing{.mode = SizingMode::max};
+        return std::forward<Self>(target);
+    }
+
+    template <typename Self>
+    decltype(auto) fixed(this Self&& target, float value) {
+        target.layout_sizing = LayoutSizing{.mode = SizingMode::dp, .value = value};
+        return std::forward<Self>(target);
+    }
+
+    template <typename Self>
+    decltype(auto) grow(this Self&& target, float value) {
+        target.layout_sizing = LayoutSizing{.mode = SizingMode::weight, .value = value};
+        return std::forward<Self>(target);
+    }
+
     // Register through the same map as subscriptions.add and keep the fluent chain.
     template <typename Self, typename Selector, typename Handler>
         requires requires(Self&& target, Selector selector, Handler handler) {
@@ -1382,6 +1417,15 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
     auto& widget = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
     if constexpr (requires { widget.node_id.reset(); }) {
         widget.node_id.reset();
+    }
+    if constexpr (requires { widget.layout_sizing; }) {
+        if (widget.layout_sizing) {
+            const auto sizing = *widget.layout_sizing;
+            widget.layout_sizing.reset();
+            iroha::create_payload<LayoutSizing>(entity, sizing);
+        }
+        runtime.subscriptions.push_back(detail::subscribe_entity<LayoutSizing>(entity,
+            [entity](const StateUpdate<LayoutSizing>&) { detail::widget_changed(entity); }));
     }
     iroha::create_component<Widget<T>>(entity);
     if constexpr (clickable) {

@@ -582,6 +582,31 @@ void verify_navigation_slot() {
     item.destroy();
 }
 
+void verify_layout_sizing() {
+    auto root = Node{Column{.children = {
+        Text{.node_id = "shrink", .text = "A"}.shrink(),
+        Text{.node_id = "grow", .text = "B"}.grow(),
+        Text{.node_id = "fixed", .text = "C"}.fixed(120.f),
+        Text{.node_id = "weight", .text = "D"}.grow(2.f),
+    }}}.create();
+    const auto expect = [&](std::string_view id, SizingMode mode, float value) {
+        const auto* sizing = find_node(root, id).get<LayoutSizing>();
+        check(sizing && sizing->mode == mode && sizing->value == value,
+            "LayoutSizing payload missing or incorrect after fluent sizing helper");
+    };
+    expect("shrink", SizingMode::min, 0.f);
+    expect("grow", SizingMode::max, 0.f);
+    expect("fixed", SizingMode::dp, 120.f);
+    expect("weight", SizingMode::weight, 2.f);
+    int refreshes = 0;
+    root.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++refreshes; });
+    auto fixed = find_node(root, "fixed");
+    iroha::set<LayoutSizing>(fixed, LayoutSizing{.mode = SizingMode::min});
+    check(fixed.get<LayoutSizing>()->mode == SizingMode::min && refreshes == 1,
+        "Updating the LayoutSizing payload did not signal a layout refresh");
+    root.destroy_tree();
+}
+
 }
 
 int main() {
@@ -598,6 +623,7 @@ int main() {
         verify_box();
         verify_tabs();
         verify_navigation_slot();
+        verify_layout_sizing();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

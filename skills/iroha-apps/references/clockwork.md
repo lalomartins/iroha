@@ -24,6 +24,20 @@ TabsContainer{.node_id = "panels", .children = {
 }}
 ```
 
+## Layout sizing
+
+Guide Row, Column and Table allocation with a `LayoutSizing` Payload: `SizingMode` is `min`, `max`, `dp` or `weight`, with `value` used for `dp` (fixed pixels along the layout axis) and `weight` (share of available space). Fluent helpers on widget recipes create the Payload and return the recipe: `.shrink()` (`min`, natural size, no grow), `.grow()` (`max`, fill available space; the default), `.fixed(100.f)` (`dp`) and `.grow(2.f)` (`weight`).
+
+```cpp
+Row{.children = {
+    Text{.text = "Name"}.shrink(),
+    Input<>{}.grow(),
+    Button{.text = "Go"}.fixed(80.f),
+}}
+```
+
+Rows and Columns read sizing from their children; Tables use cell sizing to size columns. Update a live node with `entity.set(LayoutSizing{...})`. Qt applies sizing approximately.
+
 ## Display and controls
 
 | Node | Builder fields and operations |

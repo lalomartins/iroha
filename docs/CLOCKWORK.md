@@ -62,6 +62,21 @@ Table{.headers = {"Item", "Action"}, .children = {
 }};
 ```
 
+## Layout sizing
+
+A node can carry a `LayoutSizing` Payload to guide how a Row, Column or Table allocates space in its parent layout. `SizingMode` is `min`, `max`, `dp` or `weight`; `value` is the pixel or weight amount for `dp` and `weight`.
+
+```cpp
+Row{.children = {
+    Text{.text = "Name"}.shrink(),      // min: natural size, no grow
+    Input<>{}.grow(),                    // max: take available space (default)
+    Button{.text = "Go"}.fixed(80.f),    // dp: fixed extent along the layout axis
+    Text{.text = "Detail"}.grow(2.f),    // weight: share space 1:2 with grow()
+}};
+```
+
+`shrink()`, `grow()`, `fixed(value)` and `grow(weight)` are fluent helpers on widget recipes; the recipe materializes them as a live `LayoutSizing` payload. Layouts read the payload from each child, while Tables read it from cells to size their columns. Updating the payload triggers a layout refresh. Qt applies these hints on a best-effort basis, so exact results are not guaranteed.
+
 ## Observable state and bindings
 
 The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:
@@ -195,4 +210,4 @@ For log and event viewers, use `TextConsole{.show_input = false}` to omit the en
 
 The Qt realization uses `QTextBrowser` for selectable, styled output and a separate editor for input. It follows appended output while scrolled to the bottom and preserves the position when reading earlier entries. Enter submits single-line input; multiline input uses Enter for newlines and Ctrl+Enter to submit. The Send button works in either mode. Up and Down recall history (Ctrl+Up and Ctrl+Down in multiline mode), and Tab cycles through completion candidates when configured. Markdown links in output emit `LinkClicked` from the console node.
 
-The gallery includes a TextConsole that echoes input in note style, watches the entire gallery state, and listens for the demo button's `Clicked` event by matching its node ID. State changes and button clicks are printed in human-readable form. The Rich Text tab demonstrates live Markdown editing and counts `LinkClicked` events from its preview; the Event Handling tab holds the counter demo.
+The gallery includes a TextConsole that echoes input in note style, watches the entire gallery state, and listens for the demo button's `Clicked` event by matching its node ID. State changes and button clicks are printed in human-readable form. The Common controls tab is a two-column Table with its label column sized to `min`. The Rich Text tab demonstrates live Markdown editing, counts `LinkClicked` events from its preview in a `min`-sized counter row; the Event Handling tab holds the counter demo.

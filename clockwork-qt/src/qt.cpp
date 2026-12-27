@@ -2,6 +2,7 @@ module;
 
 #include <any>
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -212,20 +213,90 @@ Rendered render_icon_button(iroha::Entity entity) {
     return {std::move(widget), std::move(refresh)};
 }
 
+bool horizontal_direction(QBoxLayout::Direction direction) {
+    return direction == QBoxLayout::LeftToRight || direction == QBoxLayout::RightToLeft;
+}
+
+int fixed_extent(float value) {
+    if (!std::isfinite(value) || value <= 0.f) return 0;
+    return static_cast<int>(std::min<double>(std::round(static_cast<double>(value)), 1'000'000.0));
+}
+
+int layout_stretch(const LayoutSizing* sizing) {
+    if (!sizing) return 1000;
+    switch (sizing->mode) {
+    case SizingMode::min:
+    case SizingMode::dp:
+        return 0;
+    case SizingMode::max:
+        return 1000;
+    case SizingMode::weight: {
+        if (!std::isfinite(sizing->value) || sizing->value <= 0.f) return 0;
+        const auto scaled = std::min<double>(static_cast<double>(sizing->value), 1'000'000.0) * 1000.0;
+        return static_cast<int>(std::max<long long>(1, std::llround(scaled)));
+    }
+    }
+    return 1000;
+}
+
+struct SizableChild {
+    iroha::Entity entity;
+    QWidget* widget = nullptr;
+    std::function<void()> refresh;
+    bool fixed = false;
+    int saved_min = 0;
+    int saved_max = 0;
+};
+
+void apply_layout_sizing(QBoxLayout& layout, bool horizontal, int index, SizableChild& child) {
+    const auto* sizing = iroha::get<LayoutSizing>(child.entity);
+    const int stretch = layout_stretch(sizing);
+    if (layout.stretch(index) != stretch) layout.setStretch(index, stretch);
+    if (sizing && sizing->mode == SizingMode::dp) {
+        if (!child.fixed) {
+            child.saved_min = horizontal ? child.widget->minimumWidth() : child.widget->minimumHeight();
+            child.saved_max = horizontal ? child.widget->maximumWidth() : child.widget->maximumHeight();
+            child.fixed = true;
+        }
+        const int extent = fixed_extent(sizing->value);
+        if (horizontal) {
+            if (child.widget->minimumWidth() != extent || child.widget->maximumWidth() != extent) {
+                child.widget->setFixedWidth(extent);
+            }
+        } else if (child.widget->minimumHeight() != extent || child.widget->maximumHeight() != extent) {
+            child.widget->setFixedHeight(extent);
+        }
+    } else if (child.fixed) {
+        if (horizontal) {
+            child.widget->setMinimumWidth(child.saved_min);
+            child.widget->setMaximumWidth(child.saved_max);
+        } else {
+            child.widget->setMinimumHeight(child.saved_min);
+            child.widget->setMaximumHeight(child.saved_max);
+        }
+        child.fixed = false;
+    }
+}
+
 Rendered render_box(std::span<const iroha::Entity> children,
                     QBoxLayout::Direction direction, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QBoxLayout(direction, container.get());
     layout->setContentsMargins(0, 0, 0, 0);
-    std::vector<std::function<void()>> refresh;
+    const bool horizontal = horizontal_direction(direction);
+    std::vector<SizableChild> entries;
+    entries.reserve(children.size());
     for (const auto& child : children) {
         auto rendered = render(Node::from_entity(child), group);
-        layout->addWidget(rendered.widget.release(), 1);
-        refresh.push_back(std::move(rendered.refresh));
+        auto* widget = rendered.widget.release();
+        layout->addWidget(widget, layout_stretch(iroha::get<LayoutSizing>(child)));
+        entries.push_back(SizableChild{child, widget, std::move(rendered.refresh)});
+        apply_layout_sizing(*layout, horizontal, static_cast<int>(entries.size() - 1), entries.back());
     }
-    return {std::move(container), [refresh = std::move(refresh)] {
-        for (const auto& child : refresh) {
-            child();
+    return {std::move(container), [layout, horizontal, entries = std::move(entries)]() mutable {
+        for (std::size_t index = 0; index < entries.size(); ++index) {
+            entries[index].refresh();
+            apply_layout_sizing(*layout, horizontal, static_cast<int>(index), entries[index]);
         }
     }};
 }
@@ -288,8 +359,15 @@ Rendered render_table(iroha::Entity entity, const Table& table, const RadioGroup
     widget->setEditTriggers(QAbstractItemView::NoEditTriggers);
     std::vector<int> widths;
     for (const auto& header : headers) widths.push_back(widget->fontMetrics().horizontalAdvance(header) + 20);
+    std::vector<std::optional<LayoutSizing>> column_sizing(columns);
+    bool explicit_sizing = false;
     std::vector<std::function<void()>> refresh;
     for (std::size_t index = 0; index < children.size(); ++index) {
+        const auto column = index % columns;
+        if (const auto* sizing = iroha::get<LayoutSizing>(children[index])) {
+            explicit_sizing = true;
+            if (!column_sizing[column]) column_sizing[column] = *sizing;
+        }
         auto cell = render(Node::from_entity(children[index]), group);
         auto width = cell.widget->sizeHint().width();
         if (auto* label = qobject_cast<QLabel*>(cell.widget.get())) {
@@ -298,16 +376,35 @@ Rendered render_table(iroha::Entity entity, const Table& table, const RadioGroup
             // Composite cells need room for their controls and adjacent labels.
             width = std::max(width, cell.widget->minimumSizeHint().width()) + 24;
         }
-        widths[index % columns] = std::max(widths[index % columns], width);
-        widget->setCellWidget(static_cast<int>(index / columns), static_cast<int>(index % columns), cell.widget.release());
+        widths[column] = std::max(widths[column], width);
+        widget->setCellWidget(static_cast<int>(index / columns), static_cast<int>(column), cell.widget.release());
         refresh.push_back(std::move(cell.refresh));
     }
-    for (std::size_t column = 0; column < widths.size(); ++column) {
-        widget->setColumnWidth(static_cast<int>(column), widths[column]);
-    }
-    if (!widths.empty()) {
-        const auto widest = std::max_element(widths.begin(), widths.end()) - widths.begin();
-        widget->horizontalHeader()->setSectionResizeMode(static_cast<int>(widest), QHeaderView::Stretch);
+    if (!explicit_sizing) {
+        for (std::size_t column = 0; column < widths.size(); ++column) {
+            widget->setColumnWidth(static_cast<int>(column), widths[column]);
+        }
+        if (!widths.empty()) {
+            const auto widest = std::max_element(widths.begin(), widths.end()) - widths.begin();
+            widget->horizontalHeader()->setSectionResizeMode(static_cast<int>(widest), QHeaderView::Stretch);
+        }
+    } else {
+        for (std::size_t column = 0; column < widths.size(); ++column) {
+            const auto& sizing = column_sizing[column];
+            const auto mode = sizing ? sizing->mode : SizingMode::max;
+            const auto header = widget->horizontalHeader();
+            const int index = static_cast<int>(column);
+            if (mode == SizingMode::dp) {
+                header->setSectionResizeMode(index, QHeaderView::Fixed);
+                widget->setColumnWidth(index, fixed_extent(sizing->value));
+            } else if (mode == SizingMode::min) {
+                header->setSectionResizeMode(index, QHeaderView::Fixed);
+                widget->setColumnWidth(index, widths[column]);
+            } else {
+                // Qt stretches flexible sections equally; weight ratios are approximate.
+                header->setSectionResizeMode(index, QHeaderView::Stretch);
+            }
+        }
     }
     widget->resizeRowsToContents();
     return {std::move(widget), [refresh = std::move(refresh)] {

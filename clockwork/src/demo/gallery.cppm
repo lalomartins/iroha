@@ -91,21 +91,16 @@ const auto Gallery = Composite<GalleryState>{
         });
         console.print("Gallery console ready.");
 
-        return TabsContainer{.children = {Tab{.name = "Common controls", .child = Column{.children = {
-            Row{.children = {
-                Text{.text = "Column"},
+        return TabsContainer{.children = {Tab{.name = "Common controls", .child = Table{
+            .headers = {"Control", "Example"},
+            .children = {
+                Text{.text = "Column"}.shrink(),
                 Column{.children = example_widgets()},
-            }},
-            Row{.children = {
-                Text{.text = "Row"},
+                Text{.text = "Row"}.shrink(),
                 Row{.children = example_widgets()},
-            }},
-            Row{.children = {
-                Text{.text = "Stack"},
+                Text{.text = "Stack"}.shrink(),
                 Stack{.children = example_widgets()},
-            }},
-            Row{.children = {
-                Text{.text = "Box"},
+                Text{.text = "Box"}.shrink(),
                 Box{
                     .node_id = "box-demo",
                     .border_color = 0xFF60A5FA,
@@ -114,17 +109,13 @@ const auto Gallery = Composite<GalleryState>{
                     .background_color = 0x303B82F6,
                     .child = Text{.text = "Rounded Box"},
                 },
-            }},
-            Row{.children = {
-                Text{.text = "Button"},
+                Text{.text = "Button"}.shrink(),
                 Button{
                     .node_id = "demo-button",
                     .text = "Click me!",
                     .on_click = [] { std::puts("Button clicked!"); },
                 },
-            }},
-            Row{.children = {
-                Text{.text = "Text"},
+                Text{.text = "Text"}.shrink(),
                 Column{.children = {
                     Text{.text = "This is a text component."},
                     Text{.text = "This is another text component.", .style = SimpleTextStyle::strong},
@@ -136,9 +127,7 @@ const auto Gallery = Composite<GalleryState>{
                     Text{.text = "This is a caption text component.", .style = SimpleTextStyle::caption},
                     Text{.text = "This is a fine print text component.", .style = SimpleTextStyle::fineprint},
                 }},
-            }},
-            Row{.children = {
-                Text{.text = "Boolean controls"},
+                Text{.text = "Boolean controls"}.shrink(),
                 Column{.children = {
                     Row{.children = {
                         Text{.text = "Toggle"},
@@ -167,41 +156,34 @@ const auto Gallery = Composite<GalleryState>{
                         target.set(value ? 1 : 0);
                     }),
                 }},
-            }},
-            Row{.children = {
-                Text{.text = "Progress"},
+                Text{.text = "Progress"}.shrink(),
                 ProgressBar{}.bind(ProgressM{}),
-            }},
-            Row{.children = {
-                Text{.text = "Slider"},
+                Text{.text = "Slider"}.shrink(),
                 Slider{}.bind_two_way(ProgressM{}, context),
-            }},
-            Row{.children = {
-                Text{.text = "Input"},
+                Text{.text = "Input"}.shrink(),
                 Column{.children = {
                     Input<>{.value = "Text input."},
                     Input<int>{.value = 5, .min = 0, .max = 10},
                     Input<float>{.value = 0.5f, .min = 0.0f, .max = 1.0f},
                     Input<>{.value = "Longer text.\n\nThis is a multi-line input.\n\nIt should wrap and scroll.", .lines = 5},
                 }},
-            }},
-        }}}, Tab{.name = "Console", .child = console},
+            },
+        }},
+        Tab{.name = "Console", .child = console},
         Tab{.node_id = "rich-text-tab", .name = "Rich Text", .child = Column{.children = {
             Row{.children = {
-                Text{.text = "RichText"},
+                Text{.text = "RichText"}.shrink(),
                 RichText{.node_id = "rich-text"}.watch(MarkdownM{}, [](RichTextContent& content, const std::string& source) {
                     content.markdown_source = source;
                 }),
             }},
             Row{.children = {
-                Text{.text = "Markdown source"},
+                Text{.text = "Markdown source"}.shrink(),
                 Input<>{.node_id = "rich-text-source", .lines = 10}.bind_two_way(MarkdownM{}, context),
             }},
-            Row{.children = {
-                Text{.node_id = "links-clicked"}.watch(LinksClickedM{}, [](Text& target, int count) {
-                    target.set_text("Links clicked " + std::to_string(count) + " times");
-                }),
-            }},
+            Text{.node_id = "links-clicked"}.watch(LinksClickedM{}, [](Text& target, int count) {
+                target.set_text("Links clicked " + std::to_string(count) + " times");
+            }).shrink(),
         }}},
         Tab{.node_id = "event-handling-tab", .name = "Event Handling", .child = Column{.children = {
             demo::CounterDemo(),
