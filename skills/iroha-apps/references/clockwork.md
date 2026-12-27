@@ -29,6 +29,7 @@ TabsContainer{.node_id = "panels", .children = {
 | Node | Builder fields and operations |
 |---|---|
 | `Text` | `.text`, `.style = SimpleTextStyle::title` or another style such as `normal`, `strong`, `header1`, `caption`. `set_text(string)`. |
+| `RichText` | Markdown display node. Content is a separate `RichTextContent` payload with `.markdown_source`; update it with `.watch(selector, [](RichTextContent& content, const std::string& source) { content.markdown_source = source; })` or replace the payload with `RichTextContent{...}`. Tables and common GitHub Markdown formatting render; image syntax becomes alt text for now. |
 | `Button` | `.text`, `.on_click` (`void()`), `.enabled`. `activate()` dispatches activation on a realized button. |
 | `IconButton` | `.icon = Icons::back` or `Icons::forward`, `.label`, `.on_click`, `.enabled`. Also has `activate()`. |
 | `Toggle`, `Checkbox` | `.value` (`bool`), `.on_change(bool)`, `set(bool)`. |

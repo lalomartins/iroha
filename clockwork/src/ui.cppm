@@ -596,6 +596,16 @@ struct Text : detail::RequiredComponent {
     void set_text(std::string value) { text = std::move(value); }
 };
 
+struct RichTextContent {
+    std::string markdown_source;
+    bool operator==(const RichTextContent&) const = default;
+};
+
+struct RichText : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    ComponentSubscriptions<RichTextContent> subscriptions;
+};
+
 struct Button : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::string text;
@@ -1317,6 +1327,7 @@ template <typename T>
 void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any& source) {
     constexpr bool clickable = std::same_as<T, Button> || std::same_as<T, IconButton>;
     constexpr bool console = std::same_as<T, TextConsole>;
+    constexpr bool rich_text = std::same_as<T, RichText>;
     if (!iroha::find_component_definition<Widget<T>>()) {
         Widget<T> behaviors;
         if constexpr (clickable) {
@@ -1347,7 +1358,7 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
                 }
             };
         }
-        iroha::define(iroha::ComponentDefinition<Widget<T>>{
+        auto definition = iroha::ComponentDefinition<Widget<T>>{
             .behaviors = std::move(behaviors),
             .shared = {
                 iroha::require_payload<T>([]() -> std::unique_ptr<T> {
@@ -1356,7 +1367,11 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
                 }),
                 iroha::require_payload<WidgetRuntime>()
             }
-        });
+        };
+        if constexpr (rich_text) {
+            definition.shared.push_back(iroha::require_payload<RichTextContent>());
+        }
+        iroha::define(std::move(definition));
     }
     auto& runtime = iroha::create_payload<WidgetRuntime>(entity);
     runtime.source = source;
@@ -1402,6 +1417,10 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
         }
         detail::widget_changed(entity);
     }));
+    if constexpr (rich_text) {
+        runtime.subscriptions.push_back(detail::subscribe_entity<RichTextContent>(entity,
+            [entity](const StateUpdate<RichTextContent>&) { detail::widget_changed(entity); }));
+    }
     if constexpr (requires(T& target) { target.build_into(entity); }) {
         widget.build_into(entity);
     }

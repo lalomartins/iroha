@@ -343,6 +343,7 @@ void verify_node_ids() {
         Stack{.node_id = "stack"},
         Separator{.node_id = "separator"},
         Text{.node_id = "text"},
+        RichText{.node_id = "rich-text"},
         IconButton{.node_id = "icon", .icon = Icons::back},
         Toggle{.node_id = "toggle"},
         Checkbox{.node_id = "checkbox"},
@@ -362,7 +363,7 @@ void verify_node_ids() {
 
     check(find_node(root, "root") == root, "Root ID was not found");
     check(find_node(root, "missing") == iroha::Entity::None, "Missing ID was found");
-    for (auto id : {"row", "stack", "separator", "text", "icon", "toggle", "checkbox",
+    for (auto id : {"row", "stack", "separator", "text", "rich-text", "icon", "toggle", "checkbox",
                     "progress", "slider", "text-input", "integer-input", "float-input",
                     "radio-group", "radio", "slot", "old-child", ""}) {
         auto node = find_node(root, id);
@@ -403,6 +404,37 @@ void verify_node_ids() {
     check(!find_node(root, "new-child"), "Lookup retained a removed node");
     iroha::destroy_tree(root);
     check(!find_node(root, "root"), "Lookup accessed a destroyed tree");
+}
+
+void verify_rich_text() {
+    struct ContentState {
+        std::string markdown = "# Initial";
+        bool operator==(const ContentState&) const = default;
+    };
+    using MarkdownMember = StateMember<&ContentState::markdown>;
+    auto source = std::make_shared<State<ContentState>>(ContentState{});
+    auto root = Node{Column{.children = {
+        RichText{.node_id = "rich-text"}.watch(source->entity(), MarkdownMember{},
+            [](RichTextContent& content, const std::string& markdown) {
+                content.markdown_source = markdown;
+            }),
+    }}}.create();
+    const auto entity = find_node(root, "rich-text");
+    check(entity.get<RichText>() && entity.get<RichTextContent>()
+        && entity.get<RichTextContent>()->markdown_source == "# Initial",
+        "RichText did not materialize its node and content payloads or deliver its initial binding");
+    int refreshes = 0;
+    root.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++refreshes; });
+    source->update([](ContentState& state) { state.markdown = "| A | B |\n| --- | --- |\n| 1 | 2 |"; });
+    check(entity.get<RichTextContent>()->markdown_source
+        == "| A | B |\n| --- | --- |\n| 1 | 2 |" && refreshes == 1,
+        "RichText binding did not update the content payload or signal a refresh");
+    iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = "## Direct"});
+    check(entity.get<RichTextContent>()->markdown_source == "## Direct" && refreshes == 2,
+        "RichTextContent replacement did not signal a refresh");
+    iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = "## Direct"});
+    check(refreshes == 2, "Equal RichTextContent replacement signaled a refresh");
+    root.destroy_tree();
 }
 
 void verify_text_console() {
@@ -561,6 +593,7 @@ int main() {
         verify_slot_unmount_during_delivery();
         verify_interaction_events();
         verify_node_ids();
+        verify_rich_text();
         verify_text_console();
         verify_box();
         verify_tabs();

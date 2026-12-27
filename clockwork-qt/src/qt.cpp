@@ -42,10 +42,13 @@ module;
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QString>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
+#include <QTextFormat>
 #include <QTimer>
 #include <QToolButton>
 #include <QVariant>
@@ -793,6 +796,50 @@ Rendered render_radio(RadioBinding binding) {
     return {std::move(widget), std::move(refresh)};
 }
 
+void replace_images_with_alt_text(QTextDocument& document) {
+    struct Replacement {
+        int position;
+        int length;
+        QString text;
+    };
+    std::vector<Replacement> images;
+    for (auto block = document.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (!fragment.isValid()) continue;
+            const auto format = fragment.charFormat();
+            if (!format.isImageFormat()) continue;
+            images.push_back({fragment.position(), fragment.length(),
+                format.stringProperty(QTextFormat::ImageAltText)});
+        }
+    }
+    for (auto it = images.rbegin(); it != images.rend(); ++it) {
+        QTextCursor cursor(&document);
+        cursor.setPosition(it->position);
+        cursor.setPosition(it->position + it->length, QTextCursor::KeepAnchor);
+        cursor.insertText(it->text, QTextCharFormat{});
+    }
+}
+
+Rendered render_rich_text(iroha::Entity entity) {
+    auto widget = std::make_unique<QTextBrowser>();
+    widget->setOpenLinks(false);
+    widget->setOpenExternalLinks(false);
+    widget->setAccessibleName(QStringLiteral("Rich text"));
+    widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    auto refresh = [browser = widget.get(), entity, last = std::optional<std::string>{}]() mutable {
+        const auto* content = iroha::get<RichTextContent>(entity);
+        if (!content || (last && *last == content->markdown_source)) return;
+        last = content->markdown_source;
+        auto* document = browser->document();
+        document->setMarkdown(QString::fromStdString(content->markdown_source),
+            QTextDocument::MarkdownFeatures{QTextDocument::MarkdownDialectGitHub, QTextDocument::MarkdownNoHTML});
+        replace_images_with_alt_text(*document);
+    };
+    refresh();
+    return {std::move(widget), std::move(refresh)};
+}
+
 Rendered render_content(const Component& component, const RadioGroupView& group, int fallback_depth) {
     auto entity = component.entity();
     if (group.bind) {
@@ -853,6 +900,9 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
     }
     if (component.get_if<TextConsole>()) {
         return render_console(entity);
+    }
+    if (component.get_if<RichText>()) {
+        return render_rich_text(entity);
     }
     if (component.get_if<Input<int>>()) {
         return render_number_input<int>(entity);

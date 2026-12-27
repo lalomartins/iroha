@@ -116,7 +116,19 @@ The optional `title` recipe realizes a separate title tree, referenced by `TabTi
 
 The container's `selected` property defaults to the first tab (index zero). `select_tab(container, index)` changes the live selection and emits `TabSelected` with the index and selected Tab Entity. An invalid or already selected index has no effect. Switching tabs preserves the live content trees and their state, including subscriptions and console output while a page is hidden.
 
-The gallery uses two tabs, Common controls and Console, sharing the same gallery state and event listeners.
+The gallery uses three tabs—Common controls, Console and Rich Text—sharing the same gallery state and event listeners.
+
+## RichText
+
+`RichText` displays formatted Markdown stored in its shared `RichTextContent` payload. `RichTextContent::markdown_source` holds the Markdown source of truth; the `RichText` payload identifies the node and carries subscriptions.
+
+```cpp
+RichText{.node_id = "journal"}.watch(JournalMarkdown{}, [](RichTextContent& content, const std::string& source) {
+    content.markdown_source = source;
+});
+```
+
+The Qt realization uses `QTextBrowser` with Qt's GitHub-dialect Markdown reader and HTML disabled. CommonMark formatting, tables, task lists, strikethrough and underline are supported. Image syntax is not supported yet and is replaced by its alt text. Links do not navigate. Replacing or updating the `RichTextContent` payload refreshes the presentation, while equal replacements are silent.
 
 ## Interaction events
 

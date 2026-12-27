@@ -17,12 +17,22 @@ export namespace clockwork::ui::gallery {
 struct GalleryState {
     float progress = 0.5f;
     bool toggle = true;
+    std::string markdown =
+        "# Journal\n\n"
+        "Write **Markdown** here and the preview updates live.\n\n"
+        "| Item | Quantity |\n"
+        "| --- | ---: |\n"
+        "| Rope | 2 |\n"
+        "| Lamp oil | 1 |\n\n"
+        "- Explore the old road\n"
+        "- Ask about the ferry\n";
 
     bool operator==(const GalleryState&) const = default;
 };
 
 using ProgressM = StateMember<&GalleryState::progress>;
 using ToggleM = StateMember<&GalleryState::toggle>;
+using MarkdownM = StateMember<&GalleryState::markdown>;
 
 const auto Gallery = Composite<GalleryState>{
     .build = [](auto context) -> Component {
@@ -168,7 +178,19 @@ const auto Gallery = Composite<GalleryState>{
             }},
             Separator{},
             demo::CounterDemo(),
-        }}}, Tab{.name = "Console", .child = console}}};
+        }}}, Tab{.name = "Console", .child = console},
+        Tab{.node_id = "rich-text-tab", .name = "Rich Text", .child = Column{.children = {
+            Row{.children = {
+                Text{.text = "RichText"},
+                RichText{.node_id = "rich-text"}.watch(MarkdownM{}, [](RichTextContent& content, const std::string& source) {
+                    content.markdown_source = source;
+                }),
+            }},
+            Row{.children = {
+                Text{.text = "Markdown source"},
+                Input<>{.node_id = "rich-text-source", .lines = 10}.bind_two_way(MarkdownM{}, context),
+            }},
+        }}}}};
     }
 };
 }

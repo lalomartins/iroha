@@ -18,9 +18,12 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBrowser>
+#include <QTextDocument>
+#include <QTextTable>
 #include <QWidget>
 
 import clockwork.ui;
+import clockwork.ui.gallery;
 import clockwork.qt;
 
 namespace {
@@ -313,6 +316,90 @@ void verify_box() {
     root.destroy_tree();
 }
 
+void verify_rich_text() {
+    auto entity = Node{RichText{.node_id = "rich-text"}}.create();
+    entity.set(RichTextContent{.markdown_source =
+        "# Heading\n\n"
+        "A **bold** statement with <em>raw HTML</em>.\n\n"
+        "| Item | Count |\n"
+        "| --- | ---: |\n"
+        "| Rope | 2 |\n\n"
+        "![Local image](missing.png)\n"});
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(entity);
+        window.resize(520, 360);
+        window.show();
+        QApplication::processEvents();
+        auto* browser = window.findChild<QTextBrowser*>();
+        check(browser, "Native RichText browser missing");
+        check(!browser->openLinks() && !browser->openExternalLinks(), "RichText links must not navigate");
+        const auto text = browser->toPlainText();
+        check(text.contains("Heading") && text.contains("bold") && !text.contains("# Heading")
+            && !text.contains("**bold**") && !text.contains("| Item"),
+            "RichText did not render Markdown");
+        auto* document = browser->document();
+        check(text.contains("<em>raw HTML</em>") && !document->find("raw HTML").charFormat().fontItalic(),
+            "RichText interpreted raw HTML instead of leaving it as text");
+        check(text.contains("Local image") && !text.contains("missing.png"),
+            "RichText did not replace image syntax with alt text");
+        const auto heading = document->find("Heading");
+        check(!heading.isNull() && heading.charFormat().fontWeight() >= QFont::Bold,
+            "RichText heading formatting was lost");
+        bool has_table = false;
+        for (auto* frame : document->rootFrame()->childFrames()) {
+            if (dynamic_cast<QTextTable*>(frame)) has_table = true;
+        }
+        check(has_table, "RichText table was not rendered");
+        for (auto block = document->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                if (it.fragment().isValid()) {
+                    check(!it.fragment().charFormat().isImageFormat(), "RichText loaded image syntax");
+                }
+            }
+        }
+        entity.set(RichTextContent{.markdown_source = "## Updated\n\nLive *editing*."});
+        const auto updated = browser->toPlainText();
+        check(updated.contains("Updated") && updated.contains("Live editing.")
+            && !updated.contains("Heading"), "RichText did not refresh when content changed");
+    }
+    entity.destroy_tree();
+}
+
+void verify_gallery_rich_text() {
+    auto gallery = clockwork::ui::gallery::Gallery.factory()();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(gallery);
+        window.resize(900, 700);
+        window.show();
+        QApplication::processEvents();
+        auto* tabs = window.findChild<QTabWidget*>();
+        check(tabs && tabs->count() == 3, "Gallery tabs missing");
+        int rich_tab = -1;
+        for (int index = 0; index < tabs->count(); ++index) {
+            if (tabs->tabText(index) == QStringLiteral("Rich Text")) rich_tab = index;
+        }
+        check(rich_tab >= 0, "Gallery Rich Text tab missing");
+        tabs->setCurrentIndex(rich_tab);
+        QApplication::processEvents();
+        auto* page = tabs->widget(rich_tab);
+        auto* browser = page->findChild<QTextBrowser*>();
+        auto* editor = page->findChild<QPlainTextEdit*>();
+        check(browser && editor, "Gallery Rich Text controls missing");
+        check(browser->toPlainText().contains("Journal") && editor->toPlainText().contains("# Journal"),
+            "Gallery Rich Text initial content missing");
+        editor->setPlainText("# Updated\n\n| A | B |\n| --- | --- |\n| 1 | 2 |");
+        QApplication::processEvents();
+        check(browser->toPlainText().contains("Updated") && !browser->toPlainText().contains("# Updated")
+            && browser->toPlainText().contains("A") && !browser->toPlainText().contains("| A |"),
+            "Gallery Rich Text editor did not update the preview live");
+    }
+    iroha::destroy_tree(gallery);
+}
+
 void verify_tabs() {
     auto root = Node{TabsContainer{.children = {
         Tab{.node_id = "common", .name = "Common controls", .child = Text{.text = "Controls"}},
@@ -366,6 +453,8 @@ int main(int argc, char** argv) {
         verify_output_only_console();
         verify_table();
         verify_box();
+        verify_rich_text();
+        verify_gallery_rich_text();
         verify_tabs();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
