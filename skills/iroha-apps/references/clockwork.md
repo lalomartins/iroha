@@ -6,7 +6,7 @@ Import `clockwork.ui` and use `clockwork::ui`. Builders are aggregate recipes. S
 
 | Node | Builder fields and operations |
 |---|---|
-| `Row`, `Column`, `Stack` | `.children = {...}`, `.visible`. Horizontal, vertical, and layered layouts respectively. |
+| `Row`, `Column`, `Stack` | `.children = {...}`. Horizontal, vertical, and layered layouts respectively. |
 | `Table` | `.headers` is a list of column labels. `.children` contains cells in row-major order. |
 | `Separator` | Divider. |
 | `Box` | One `.child`, `.border_color`, `.background_color` (ARGB), `.border_width`, `.border_radius`. |
@@ -37,6 +37,10 @@ Row{.children = {
 ```
 
 Rows and Columns read sizing from their children; Tables use cell sizing to size columns. Update a live node with `entity.set(LayoutSizing{...})`. Qt applies sizing approximately.
+
+## Visibility
+
+Every required node recipe accepts optional `.visible` (default `true`). Setting it creates a shared `NodePresentation` payload; an absent payload means the node is visible. Update an existing payload with `entity.set(NodePresentation{.visible = false})` to show or hide the node reactively. Hidden nodes keep their live children and state.
 
 ## Display and controls
 

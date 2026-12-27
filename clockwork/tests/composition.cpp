@@ -607,6 +607,27 @@ void verify_layout_sizing() {
     root.destroy_tree();
 }
 
+void verify_node_presentation() {
+    auto root = Node{Column{.children = {
+        Text{.node_id = "hidden", .visible = false, .text = "Hidden"},
+        Button{.node_id = "default", .text = "Visible"},
+    }}}.create();
+    auto hidden = find_node(root, "hidden");
+    auto visible = find_node(root, "default");
+    check(hidden.get<NodePresentation>() && !hidden.get<NodePresentation>()->visible,
+        "Hidden node did not materialize a NodePresentation payload");
+    check(!visible.get<NodePresentation>(),
+        "Visible node without .visible should omit the NodePresentation payload");
+    int refreshes = 0;
+    root.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++refreshes; });
+    iroha::set<NodePresentation>(hidden, NodePresentation{.visible = true});
+    check(hidden.get<NodePresentation>()->visible && refreshes == 1,
+        "Updating NodePresentation did not signal a presentation refresh");
+    iroha::set<NodePresentation>(hidden, NodePresentation{.visible = true});
+    check(refreshes == 1, "Equal NodePresentation replacement signaled a refresh");
+    root.destroy_tree();
+}
+
 }
 
 int main() {
@@ -624,6 +645,7 @@ int main() {
         verify_tabs();
         verify_navigation_slot();
         verify_layout_sizing();
+        verify_node_presentation();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -77,6 +77,16 @@ Row{.children = {
 
 `shrink()`, `grow()`, `fixed(value)` and `grow(weight)` are fluent helpers on widget recipes; the recipe materializes them as a live `LayoutSizing` payload. Layouts read the payload from each child, while Tables read it from cells to size their columns. Updating the payload triggers a layout refresh. Qt applies these hints on a best-effort basis, so exact results are not guaranteed.
 
+## Visibility and NodePresentation
+
+Every required node recipe accepts an optional `.visible` flag, defaulting to true. Supplying it creates the shared optional `NodePresentation` payload; when the payload is absent, the node is visible. `NodePresentation` is the shared place for node-wide presentation properties beyond visibility.
+
+```cpp
+Column{.visible = false, .children = {Text{.text = "Hidden"}}};
+```
+
+Hiding a node affects presentation only: its live children, subscriptions and state are retained. Updating an existing `NodePresentation` payload with `entity.set(NodePresentation{.visible = true})` refreshes the presentation.
+
 ## Observable state and bindings
 
 The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:
@@ -160,7 +170,7 @@ root.listen<InputEvent>([](const iroha::Event<InputEvent>& event) {
 
 Qt supplies coordinates in host-window logical pixels with `z = 0`, mouse events (including Qt-synthesized mouse events), and key press/release events. For keys, coordinates describe the current mouse position, `keysym` is the printable logical symbol or a named key, and `keycode` is the native scan code (zero if unavailable). `text_input` identifies a keyboard target that edits text, including native editors contained in a Clockwork node. `repeat` identifies auto-repeat keyboard events. Stopping Iroha propagation leaves native Qt default interaction intact.
 
-Sequences (`Row`, `Column`, `Stack`) support a reactive `visible` property. Hidden sequences retain their live child nodes and their state.
+Hidden nodes retain their live child nodes and their state.
 
 Semantic activation of an enabled `Button` or `IconButton` emits a `Clicked` event on its Entity. Input controls and radio groups emit `InputChanged<T>`, whose data contains the proposed input value. Clicking a rendered Markdown link in a `RichText` or `TextConsole` node emits `LinkClicked` on that node with the link URL in `url`; links do not navigate on their own. The events follow Iroha's normal parent propagation, so a UI root can listen for interactions and trigger actions on other Entities.
 

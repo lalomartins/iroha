@@ -314,6 +314,12 @@ struct LayoutSizing {
     bool operator==(const LayoutSizing&) const = default;
 };
 
+struct NodePresentation {
+    bool visible = true;
+
+    bool operator==(const NodePresentation&) const = default;
+};
+
 enum class InputDeviceType { pointer, keyboard };
 enum class InputAction { on, off, move };
 enum class PointerButton : std::uint32_t { left = 1, right = 2, middle = 4, back = 8, forward = 16 };
@@ -599,7 +605,7 @@ enum class SequenceDirection { horizontal, vertical, zindex };
 template <SequenceDirection Direction = SequenceDirection::horizontal>
 struct Sequence : detail::RequiredComponent {
     std::optional<std::string> node_id;
-    bool visible = true;
+    std::optional<bool> visible;
     std::vector<Component> children;
     ComponentSubscriptions<Sequence> subscriptions;
     static constexpr SequenceDirection direction = Direction;
@@ -613,6 +619,7 @@ using Stack = Sequence<SequenceDirection::zindex>;
 
 struct Table : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::vector<std::string> headers;
     // Cells in row-major order, one child per column of each row.
     std::vector<Component> children;
@@ -624,10 +631,12 @@ enum class SimpleTextStyle {
 
 struct Separator : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
 };
 
 struct Text : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::string text;
     SimpleTextStyle style = SimpleTextStyle::normal;
     ComponentSubscriptions<Text> subscriptions;
@@ -642,11 +651,13 @@ struct RichTextContent {
 
 struct RichText : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     ComponentSubscriptions<RichTextContent> subscriptions;
 };
 
 struct Button : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::string text;
     std::function<void()> on_click;
     bool enabled = true;
@@ -666,6 +677,7 @@ enum class Icons { back, forward };
 
 struct IconButton : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     Icons icon;
     std::string label;
     std::function<void()> on_click;
@@ -685,6 +697,7 @@ struct IconButton : detail::RequiredComponent {
 template <typename Widget>
 struct BooleanControl : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     bool value = false;
     std::function<void(bool)> on_change;
     ComponentSubscriptions<BooleanControl> subscriptions;
@@ -705,6 +718,7 @@ inline float unit_value(float value) {
 
 struct ProgressBar : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     float value = 0.0f;
     ComponentSubscriptions<ProgressBar> subscriptions;
 
@@ -713,6 +727,7 @@ struct ProgressBar : detail::RequiredComponent {
 
 struct Slider : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     float value = 0.0f;
     std::function<void(float)> on_change;
     ComponentSubscriptions<Slider> subscriptions;
@@ -726,6 +741,7 @@ struct Input;
 template <>
 struct Input<std::string> : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::string value;
     int lines = 1;
     std::function<void(std::string)> on_change;
@@ -738,6 +754,7 @@ template <typename T>
     requires (std::same_as<T, int> || std::same_as<T, float>)
 struct Input<T> : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     T value{};
     T min = std::numeric_limits<T>::lowest();
     T max = std::numeric_limits<T>::max();
@@ -764,6 +781,7 @@ struct ConsoleEntry {
 
 struct TextConsole : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::string prompt;
     std::string placeholder;
     bool history = true;
@@ -831,6 +849,7 @@ inline void TextConsole::submit(std::string text) const {
 template <typename T>
 struct Radio : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     T value;
     std::string text;
 };
@@ -924,6 +943,7 @@ private:
 template <typename T>
 struct RadioGroup : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     T value;
     std::vector<Component> children;
     std::function<void(T)> on_change;
@@ -1005,6 +1025,7 @@ private:
 
 struct Slot : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     detail::SingleChild child;
     ComponentSubscriptions<Slot> subscriptions;
     iroha::Entity entity = iroha::Entity::None;
@@ -1048,6 +1069,7 @@ struct Slot : detail::RequiredComponent {
 
 struct NavigationSlot : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     iroha::Entity history;
     std::map<std::string, Component, std::less<>> routes;
     iroha::Behavior<std::optional<Component>(const iroha::HistoryEntry&)> resolve;
@@ -1072,6 +1094,7 @@ struct NavigationSlot : detail::RequiredComponent {
 
 struct Box : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::uint32_t border_color = 0x00000000;
     int border_width = 0;
     int border_radius = 0;
@@ -1114,6 +1137,7 @@ struct TreeOwner {
 
 struct Tab : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::string name;
     std::optional<Component> title;
     detail::SingleChild child;
@@ -1161,6 +1185,7 @@ struct TabSelected {
 
 struct TabsContainer : detail::RequiredComponent {
     std::optional<std::string> node_id;
+    std::optional<bool> visible;
     std::size_t selected = 0;
     std::vector<Component> children;
     ComponentSubscriptions<TabsContainer> subscriptions;
@@ -1426,6 +1451,15 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
         }
         runtime.subscriptions.push_back(detail::subscribe_entity<LayoutSizing>(entity,
             [entity](const StateUpdate<LayoutSizing>&) { detail::widget_changed(entity); }));
+    }
+    if constexpr (requires { widget.visible.reset(); }) {
+        if (widget.visible) {
+            const bool visible = *widget.visible;
+            widget.visible.reset();
+            iroha::create_payload<NodePresentation>(entity, NodePresentation{.visible = visible});
+        }
+        runtime.subscriptions.push_back(detail::subscribe_entity<NodePresentation>(entity,
+            [entity](const StateUpdate<NodePresentation>&) { detail::widget_changed(entity); }));
     }
     iroha::create_component<Widget<T>>(entity);
     if constexpr (clickable) {

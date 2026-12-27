@@ -326,12 +326,17 @@ Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
     }};
 }
 
-template <typename Sequence>
-Rendered sequence_visibility(iroha::Entity entity, Rendered rendered) {
-    const auto visible = entity.get<Sequence>()->visible;
-    if (!visible) rendered.widget->hide();
-    auto refresh = [entity, widget = rendered.widget.get(), previous = visible, children = std::move(rendered.refresh)]() mutable {
-        const auto next = entity.get<Sequence>()->visible;
+Rendered with_node_presentation(iroha::Entity entity, Rendered rendered) {
+    const auto is_visible = [entity] {
+        const auto* presentation = iroha::get<NodePresentation>(entity);
+        return !presentation || presentation->visible;
+    };
+    const bool initial = is_visible();
+    if (!initial) rendered.widget->hide();
+    auto refresh = [entity, widget = rendered.widget.get(), previous = initial,
+                    children = std::move(rendered.refresh)]() mutable {
+        const auto* presentation = iroha::get<NodePresentation>(entity);
+        const bool next = !presentation || presentation->visible;
         if (next != previous) {
             widget->setVisible(next);
             previous = next;
@@ -968,13 +973,13 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
         }};
     }
     if (component.get_if<Row>()) {
-        return sequence_visibility<Row>(entity, render_box(entity.children(), QBoxLayout::LeftToRight, group));
+        return render_box(entity.children(), QBoxLayout::LeftToRight, group);
     }
     if (component.get_if<Column>()) {
-        return sequence_visibility<Column>(entity, render_box(entity.children(), QBoxLayout::TopToBottom, group));
+        return render_box(entity.children(), QBoxLayout::TopToBottom, group);
     }
     if (component.get_if<Stack>()) {
-        return sequence_visibility<Stack>(entity, render_stack(entity, group));
+        return render_stack(entity, group);
     }
     if (const auto* table = component.get_if<Table>()) {
         return render_table(entity, *table, group);
@@ -1076,6 +1081,7 @@ Rendered render(const Component& component, const RadioGroupView& group, int fal
     Rendered rendered;
     present_widget(entity, [&] { rendered = render_content(component, group, fallback_depth); });
     if (!rendered.widget) throw std::logic_error("Clockwork node is no longer available");
+    rendered = with_node_presentation(entity, std::move(rendered));
     if (!rendered.widget->property(node_property).isValid())
         rendered.widget->setProperty(node_property, entity.value());
     rendered.widget->setMouseTracking(true);

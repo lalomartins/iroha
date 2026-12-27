@@ -139,8 +139,44 @@ void verify_input_events() {
         auto labels = window.findChildren<QLabel*>();
         auto* hidden_label = labels.back();
         check(hidden_label->text() == "Hidden" && !hidden_label->isVisible(), "Hidden sequence was shown");
-        hidden.update<Column>([](Column& column) { column.visible = true; });
-        check(hidden_label->isVisible(), "Sequence did not become visible");
+        hidden.set(NodePresentation{.visible = true});
+        QApplication::processEvents();
+        check(hidden_label->isVisible(), "NodePresentation did not make the node visible");
+    }
+    root.destroy_tree();
+}
+
+void verify_node_presentation() {
+    auto root = Node{Column{.children = {
+        Text{.node_id = "hidden-text", .visible = false, .text = "Hidden text"},
+        Button{.node_id = "hidden-button", .visible = false, .text = "Hidden button"},
+        Text{.node_id = "default-text", .text = "Default visible"},
+    }}}.create();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(root);
+        window.resize(320, 180);
+        window.show();
+        QApplication::processEvents();
+        QLabel* hidden_label = nullptr;
+        QLabel* default_label = nullptr;
+        for (auto* label : window.findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("Hidden text")) hidden_label = label;
+            if (label->text() == QStringLiteral("Default visible")) default_label = label;
+        }
+        auto* hidden_button = window.findChild<QPushButton*>();
+        check(hidden_label && hidden_button && default_label, "Node presentation test widgets missing");
+        check(!hidden_label->isVisible() && !hidden_button->isVisible() && default_label->isVisible(),
+            "NodePresentation did not hide arbitrary nodes or default to visible");
+        const auto hidden_text = find_node(root, "hidden-text");
+        hidden_text.set(NodePresentation{.visible = true});
+        QApplication::processEvents();
+        check(hidden_label->isVisible(), "Text node did not become visible on NodePresentation update");
+        const auto hidden_button_entity = find_node(root, "hidden-button");
+        hidden_button_entity.set(NodePresentation{.visible = true});
+        QApplication::processEvents();
+        check(hidden_button->isVisible(), "Button node did not become visible on NodePresentation update");
     }
     root.destroy_tree();
 }
@@ -564,6 +600,7 @@ int main(int argc, char** argv) {
     try {
         verify_native_interactions();
         verify_input_events();
+        verify_node_presentation();
         verify_native_console();
         verify_output_only_console();
         verify_table();
