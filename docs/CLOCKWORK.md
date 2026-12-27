@@ -149,9 +149,10 @@ The gallery uses four tabs: Common controls, Console, Rich Text and Event Handli
 
 ## RichText
 
-`RichText` displays formatted Markdown stored in its shared `RichTextContent` payload. `RichTextContent::markdown_source` holds the Markdown source of truth; the `RichText` payload identifies the node and carries subscriptions.
+`RichText` displays formatted Markdown stored in its shared `RichTextContent` payload. `RichTextContent::markdown_source` holds the Markdown source of truth; the `RichText` payload identifies the node and carries subscriptions. A static initial value can be supplied directly with `.markdown_source` on the recipe; an attached `.watch(...)` still supplies the live value.
 
 ```cpp
+RichText{.node_id = "notes", .markdown_source = "## Notes"};
 RichText{.node_id = "journal"}.watch(JournalMarkdown{}, [](RichTextContent& content, const std::string& source) {
     content.markdown_source = source;
 });

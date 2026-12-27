@@ -429,6 +429,20 @@ void verify_box() {
 }
 
 void verify_rich_text() {
+    auto static_entity = Node{RichText{.node_id = "static-rich-text", .markdown_source = "# Static heading"}}.create();
+    {
+        QWidget window;
+        clockwork::qt::Host host(window);
+        host.set_root(static_entity);
+        window.resize(420, 240);
+        window.show();
+        QApplication::processEvents();
+        auto* browser = window.findChild<QTextBrowser*>();
+        check(browser && browser->toPlainText().contains("Static heading")
+            && !browser->toPlainText().contains("# Static heading"),
+            "RichText .markdown_source did not render initial Markdown content");
+    }
+    static_entity.destroy_tree();
     auto entity = Node{RichText{.node_id = "rich-text"}}.create();
     entity.set(RichTextContent{.markdown_source =
         "# Heading\n\n"

@@ -418,11 +418,18 @@ void verify_rich_text() {
             [](RichTextContent& content, const std::string& markdown) {
                 content.markdown_source = markdown;
             }),
+        RichText{.node_id = "static-rich-text", .markdown_source = "## Static *text*"},
     }}}.create();
     const auto entity = find_node(root, "rich-text");
     check(entity.get<RichText>() && entity.get<RichTextContent>()
         && entity.get<RichTextContent>()->markdown_source == "# Initial",
         "RichText did not materialize its node and content payloads or deliver its initial binding");
+    const auto static_entity = find_node(root, "static-rich-text");
+    check(static_entity.get<RichTextContent>()
+        && static_entity.get<RichTextContent>()->markdown_source == "## Static *text*"
+        && !static_entity.get<RichText>()->markdown_source,
+        "RichText .markdown_source did not materialize its content payload or remained on the widget");
+
     int refreshes = 0;
     root.listen<WidgetChanged>([&](const iroha::Event<WidgetChanged>&) { ++refreshes; });
     source->update([](ContentState& state) { state.markdown = "| A | B |\n| --- | --- |\n| 1 | 2 |"; });
@@ -435,6 +442,20 @@ void verify_rich_text() {
     iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = "## Direct"});
     check(refreshes == 2, "Equal RichTextContent replacement signaled a refresh");
     root.destroy_tree();
+
+    auto initial_source = std::make_shared<State<ContentState>>(ContentState{});
+    auto initial_root = Node{Column{.children = {
+        RichText{.node_id = "initial-rich-text", .markdown_source = "# Recipe"}.watch(
+            initial_source->entity(), MarkdownMember{},
+            [](RichTextContent& content, const std::string& markdown) {
+                content.markdown_source = markdown;
+            }),
+    }}}.create();
+    const auto initial_entity = find_node(initial_root, "initial-rich-text");
+    check(initial_entity.get<RichTextContent>()
+        && initial_entity.get<RichTextContent>()->markdown_source == "# Initial",
+        "RichText binding did not override initial .markdown_source content");
+    initial_root.destroy_tree();
 }
 
 void verify_text_console() {

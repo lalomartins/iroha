@@ -686,6 +686,7 @@ struct RichTextContent {
 struct RichText : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
+    std::optional<std::string> markdown_source;
     ComponentSubscriptions<RichTextContent> subscriptions;
 };
 
@@ -1495,6 +1496,13 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
         }
         runtime.subscriptions.push_back(detail::subscribe_entity<NodePresentation>(entity,
             [entity](const StateUpdate<NodePresentation>&) { detail::widget_changed(entity); }));
+    }
+    if constexpr (rich_text) {
+        if (widget.markdown_source) {
+            const auto source_text = std::move(*widget.markdown_source);
+            widget.markdown_source.reset();
+            iroha::create_payload<RichTextContent>(entity, RichTextContent{.markdown_source = source_text});
+        }
     }
     iroha::create_component<Widget<T>>(entity);
     if constexpr (clickable) {
