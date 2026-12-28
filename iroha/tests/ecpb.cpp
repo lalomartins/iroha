@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1279,14 +1280,25 @@ void verify_localization() {
     catalogs->add_catalog_yaml("locale: fr\nmessages:\n  inventory.count: 'Articles : {$count :number}'\n");
     const auto number = "inventory.count"_t(arg("count", 1));
     check(std::holds_alternative<std::int64_t>(number.arguments().at("count")), "Number lost its type");
-    const auto singular = resolve_text(number, {"en", catalogs});
+    const auto singular = resolve_text(number, {{"en"}, catalogs});
     if (singular.value != "One item") {
         for (const auto& diagnostic : singular.diagnostics) std::cerr << diagnostic << '\n';
         throw std::runtime_error("MF2 plural selection failed: " + singular.value);
     }
-    check(resolve_text(number, {"fr-CA", catalogs}).value.find("Articles") != std::string::npos,
+    check(resolve_text(number, {{"fr-CA"}, catalogs}).value.find("Articles") != std::string::npos,
         "Regional locale did not fall back to French");
-    check(resolve_text("test"_t, {"ja", catalogs}).value == "JP", "Length-delimited catalog did not load");
+    catalogs->add_catalog_yaml("locale: zh-Hant\nmessages: {test: Traditional}\n");
+    catalogs->add_catalog_yaml("locale: en\nmessages: {test: English}\n");
+    check(resolve_text("test"_t, {{"fr", "zh-Hant-TW", "ja"}, catalogs}).value == "Traditional",
+        "Lookup did not exhaust the preferred script before considering the next language");
+    check(resolve_text("test"_t, {{"ja", "zh-Hant-TW"}, catalogs}).value == "JP",
+        "Reordering the locale list did not change the result");
+    check(resolve_text("test"_t, {{"fr", "de"}, catalogs}).value == "English",
+        "Configured fallback locale was not used after the preference list");
+    const auto invalid_preference = resolve_text("test"_t, {{"invalid!", "ja"}, catalogs});
+    check(invalid_preference.value == "JP" && !invalid_preference.diagnostics.empty(),
+        "Invalid preference prevented later locale lookup");
+    check(resolve_text("test"_t, {{"ja"}, catalogs}).value == "JP", "Length-delimited catalog did not load");
     check(resolve_text(TextLiteral{"{$not_a_pattern}"}).value == "{$not_a_pattern}", "Literal was formatted");
     const auto fallback = "absent"_t(arg("name", "Ada")).fallback("Hello, {$name}!");
     check(resolve_text(fallback).value.find("Ada") != std::string::npos, "Inline fallback did not bind arguments");
@@ -1304,12 +1316,43 @@ void verify_localization() {
     auto report = catalogs->add_catalog_directory(directory);
     std::filesystem::remove_all(directory);
     check(report.loaded == 1 && report.diagnostics.size() == 1
-        && resolve_text("test"_t, {"de", catalogs}).value == "DE", "Catalog directory scanning failed");
+        && resolve_text("test"_t, {{"de"}, catalogs}).value == "DE", "Catalog directory scanning failed");
+}
+
+void verify_system_locales() {
+    using namespace iroha;
+    auto set_locale_env = [](const char* name, const char* value) {
+#ifdef _WIN32
+        check(_putenv_s(name, value) == 0, "Could not set locale test environment");
+#else
+        check((*value ? setenv(name, value, 1) : unsetenv(name)) == 0,
+            "Could not set locale test environment");
+#endif
+    };
+    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"}) set_locale_env(name, "");
+#ifdef _WIN32
+    const auto locales = system_locales();
+    check(!locales.empty() && !locales.front().empty(), "Windows returned no user locale preferences");
+#endif
+    set_locale_env("LANGUAGE", "fr_CA:fr_CA:es");
+    check(system_locales() == std::vector<std::string>{"fr-CA", "es"},
+        "LANGUAGE alone did not override system settings");
+    set_locale_env("LC_MESSAGES", "de_DE.UTF-8");
+    set_locale_env("LANG", "ja_JP.UTF-8");
+    check(system_locales() == std::vector<std::string>{"fr-CA", "es", "de-DE"},
+        "Environment locale preferences were not normalized and ordered");
+    set_locale_env("LC_ALL", "C.UTF-8");
+    check(system_locales().empty(), "The POSIX locale did not suppress translation preferences");
+    set_locale_env("LC_ALL", "");
+    set_locale_env("LC_MESSAGES", "");
+    set_locale_env("LANGUAGE", "");
+    check(system_locales() == std::vector<std::string>{"ja-JP"}, "LANG did not override system settings");
 }
 
 int main() {
     try {
         verify_localization();
+        verify_system_locales();
         component_lifetimes();
         entity_methods();
         failed_creation();

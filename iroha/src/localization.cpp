@@ -1,10 +1,13 @@
 module;
 
 #include <algorithm>
+#include <cstdlib>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -14,6 +17,12 @@ module;
 #include <unicode/locid.h>
 #include <unicode/messageformat2.h>
 #include <yaml-cpp/yaml.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 module iroha;
 
@@ -79,7 +88,7 @@ std::string format(std::string_view pattern, const Text& text, const icu::Locale
 void Catalogs::add_catalog(Catalog catalog) {
     if (catalog.messages.contains("")) throw std::invalid_argument("Catalog identifier cannot be empty");
     auto locale = locale_for(catalog.locale);
-    auto tag = std::string(locale.getName());
+    auto tag = std::string(locale.getBaseName());
     auto [entry, inserted] = catalogs_.try_emplace(tag, std::move(catalog));
     if (!inserted) {
         for (auto& [id, pattern] : catalog.messages) entry->second.messages.insert_or_assign(id, std::move(pattern));
@@ -123,11 +132,82 @@ const std::string* Catalogs::find(std::string_view locale, std::string_view id) 
     return entry == catalog->second.messages.end() ? nullptr : &entry->second;
 }
 
+std::vector<std::string> system_locales() {
+    std::vector<std::string> result;
+    auto add = [&result](const icu::Locale& locale) {
+        UErrorCode status = U_ZERO_ERROR;
+        auto tag = locale.toLanguageTag<std::string>(status);
+        if (U_SUCCESS(status) && !tag.empty() && tag != "und"
+            && std::ranges::find(result, tag) == result.end()) result.push_back(std::move(tag));
+    };
+    auto environment = [](const char* name) -> std::string {
+#ifdef _WIN32
+        char* value = nullptr;
+        std::size_t size = 0;
+        const auto error = _dupenv_s(&value, &size, name);
+        std::unique_ptr<char, decltype(&std::free)> storage(value, &std::free);
+        return error == 0 && storage ? storage.get() : "";
+#else
+        const auto* value = std::getenv(name);
+        return value ? value : "";
+#endif
+    };
+    auto effective = environment("LC_ALL");
+    if (effective.empty()) effective = environment("LC_MESSAGES");
+    if (effective.empty()) effective = environment("LANG");
+    auto is_posix = [](std::string_view locale) {
+        const auto name = locale.substr(0, locale.find_first_of(".@"));
+        return name == "C" || name == "POSIX";
+    };
+    const auto preferred_list = environment("LANGUAGE");
+    std::string_view preferred = preferred_list;
+    if (is_posix(effective)) return result;
+    if (!effective.empty() || !preferred.empty()) {
+        auto add_posix = [&](std::string_view value) {
+            if (value.empty() || is_posix(value)) return;
+            auto locale = icu::Locale::createCanonical(std::string(value).c_str());
+            if (!locale.isBogus()) add(locale);
+        };
+        while (!preferred.empty()) {
+            const auto separator = preferred.find(':');
+            const auto entry = preferred.substr(0, separator);
+            if (is_posix(entry)) return result;
+            add_posix(entry);
+            if (separator == std::string_view::npos) break;
+            preferred.remove_prefix(separator + 1);
+        }
+        add_posix(effective);
+        return result;
+    }
+
+#ifdef _WIN32
+    ULONG count = 0, size = 0;
+    if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &size) && size) {
+        std::vector<wchar_t> languages(size);
+        if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, languages.data(), &size)) {
+            for (const wchar_t* next = languages.data(); *next; next += std::wcslen(next) + 1) {
+                std::string tag;
+                icu::UnicodeString(next).toUTF8String(tag);
+                try { add(locale_for(tag)); } catch (const std::invalid_argument&) {}
+            }
+        }
+    }
+    if (result.empty()) {
+        wchar_t name[LOCALE_NAME_MAX_LENGTH];
+        if (GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH)) {
+            std::string tag;
+            icu::UnicodeString(name).toUTF8String(tag);
+            try { add(locale_for(tag)); } catch (const std::invalid_argument&) {}
+        }
+    }
+#endif
+    return result;
+}
+
 ResolvedText resolve_text(const Text& text, const LocaleConfig& config) {
     if (text.is_literal()) return {.value = text.source()};
     ResolvedText result{.value = "[missing text: " + text.source() + "]"};
     try {
-        const auto locale = locale_for(config.locale);
         auto try_pattern = [&](std::string_view pattern, const icu::Locale& language) {
             try {
                 result.value = format(pattern, text, language);
@@ -137,23 +217,31 @@ ResolvedText resolve_text(const Text& text, const LocaleConfig& config) {
                 return false;
             }
         };
-        if (config.catalogs) {
-            const std::string exact = locale.getName();
-            const std::string language = locale.getLanguage();
-            if (auto pattern = config.catalogs->find(exact, text.source()); pattern && try_pattern(*pattern, locale)) return result;
-            if (exact != language) {
-                if (auto pattern = config.catalogs->find(language, text.source()); pattern && try_pattern(*pattern, locale)) return result;
-            }
-            if (!config.fallback_locale.empty()) {
-                const auto fallback = locale_for(config.fallback_locale);
-                const std::string tag = fallback.getName();
-                if (tag != exact && tag != language) {
-                    if (auto pattern = config.catalogs->find(tag, text.source()); pattern && try_pattern(*pattern, fallback)) return result;
+        std::optional<icu::Locale> first_locale;
+        auto try_locale = [&](std::string_view tag) {
+            try {
+                auto locale = locale_for(tag);
+                if (!first_locale) first_locale = locale;
+                if (!config.catalogs) return false;
+                std::string candidate = locale.getBaseName();
+                for (;;) {
+                    if (auto pattern = config.catalogs->find(candidate, text.source()); pattern && try_pattern(*pattern, locale)) return true;
+                    const auto separator = candidate.rfind('_');
+                    if (separator == std::string::npos) break;
+                    candidate.resize(separator);
                 }
+            } catch (const std::invalid_argument& error) {
+                result.diagnostics.push_back(error.what());
             }
-        }
-        if (text.fallback_pattern() && try_pattern(*text.fallback_pattern(), locale)) return result;
-        result.diagnostics.push_back("Missing usable translation for " + text.source() + " in " + config.locale);
+            return false;
+        };
+        for (const auto& tag : config.locales) if (try_locale(tag)) return result;
+        if (!config.fallback_locale.empty()
+            && std::ranges::find(config.locales, config.fallback_locale) == config.locales.end()
+            && try_locale(config.fallback_locale)) return result;
+        if (text.fallback_pattern()
+            && try_pattern(*text.fallback_pattern(), first_locale.value_or(icu::Locale::getEnglish()))) return result;
+        result.diagnostics.push_back("Missing usable translation for " + text.source());
     } catch (const std::exception& error) {
         result.diagnostics.push_back(error.what());
     }

@@ -268,7 +268,7 @@ void localization_scope() {
     const auto& ask = state(session).choices.front().message.text;
     auto catalogs = std::make_shared<iroha::Catalogs>();
     catalogs->add_catalog_yaml("locale: en\nmessages: {interactions.camp.discovery.ask: 'Ask {$count} times'}\n");
-    const auto resolved = iroha::resolve_text(ask, {"en", catalogs});
+    const auto resolved = iroha::resolve_text(ask, {{"en"}, catalogs});
     for (const auto& diagnostic : resolved.diagnostics) std::cerr << diagnostic << '\n';
     check(ask.source() == "interactions.camp.discovery.ask" && !ask.fallback_pattern()
         && resolved.value.find('3') != std::string::npos,

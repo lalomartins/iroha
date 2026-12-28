@@ -81,14 +81,6 @@
         }
     },
     ["windows|x64"] = {
-        ["catch2 3.x#f56260b5"] = {
-            repo = {
-                branch = "master",
-                commit = "5f3e2caabcdfe21f6f7c917be68a5ada21167cb6",
-                url = "https://github.com/xmake-io/xmake-repo.git"
-            },
-            version = "v3.16.1"
-        },
         ["cmake#f56260b5"] = {
             repo = {
                 branch = "master",

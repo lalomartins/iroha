@@ -113,10 +113,12 @@ private:
 };
 
 struct LocaleConfig {
-    std::string locale = "en";
+    std::vector<std::string> locales = {"en"};
     std::shared_ptr<const Catalogs> catalogs;
     std::string fallback_locale = "en";
 };
+
+[[nodiscard]] std::vector<std::string> system_locales();
 
 struct ResolvedText {
     std::string value;

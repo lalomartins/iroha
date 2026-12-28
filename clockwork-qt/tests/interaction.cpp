@@ -632,13 +632,13 @@ void verify_localized_hosts() {
     catalogs->add_catalog_yaml("locale: en\nmessages: {title: Inventory}\n");
     catalogs->add_catalog_yaml("locale: fr\nmessages: {title: Inventaire}\n");
     auto world = World::create();
-    world.add(LocaleConfig{"en", catalogs});
+    world.add(LocaleConfig{{"en"}, catalogs});
     const auto root = Node{SimpleText{.text = "title"_t}}.create();
     root.set_world(world);
     {
         QWidget english, french;
         clockwork::qt::Host first{english};
-        clockwork::qt::Host second{french, LocaleConfig{"fr", catalogs}};
+        clockwork::qt::Host second{french, LocaleConfig{{"de-DE", "fr", "en"}, catalogs}};
         first.set_root(root);
         second.set_root(root);
         check(english.findChild<QLabel*>()->text() == "Inventory"

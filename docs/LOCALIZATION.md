@@ -33,10 +33,14 @@ auto catalogs = std::make_shared<Catalogs>();
 catalogs->add_catalog_file("locales/en.yaml");
 auto report = catalogs->add_catalog_directory("translations");
 auto world = World::create();
-world.add(LocaleConfig{.locale = "en-GB", .catalogs = catalogs});
+world.add(LocaleConfig{.locales = {"fr-CA", "en-GB"}, .catalogs = catalogs});
 ```
 
-Qt `Host` takes an optional `LocaleConfig` override. Otherwise it uses the World associated with its root entity when realizing the tree. Hosts can present the same entity using different configurations. For a custom presenter use `resolve_text(text, config)` and report the returned diagnostics. Lookup tries the requested locale, its language, the configured fallback locale, and the inline pattern. Unresolved text displays a marked placeholder and produces a diagnostic.
+Use `system_locales()` to initialize a context from the user's preferences. On both Unix and Windows, it reads `LC_ALL`, `LC_MESSAGES`, then `LANG`, with GNU `LANGUAGE` preferences prepended. An explicit `C` or `POSIX` locale yields an empty preference list. With no nonempty environment overrides, Windows reads the preferred UI language list and falls back to the user's locale. Results are ordered, deduplicated BCP 47 tags. The helper reads system settings without changing them.
+
+For example, set `$env:LANG = 'ja_JP.UTF-8'` in PowerShell before launching the application. Higher-priority environment settings still apply.
+
+Qt `Host` takes an optional `LocaleConfig` override. Otherwise it uses the World associated with its root entity when realizing the tree. Hosts can present the same entity using different configurations. For a custom presenter use `resolve_text(text, config)` and report the returned diagnostics. Lookup tries each preferred locale in order, from specific to general, such as `zh-Hant-TW`, `zh-Hant`, then `zh`. It then tries `fallback_locale` and the inline pattern. Unresolved text displays a marked placeholder and produces a diagnostic.
 
 Clockwork takes `Text` for `SimpleText`, button and radio text, table headers, tab names, icon labels, console prompts and output, and `RichTextContent`. Raw user input, URLs, node IDs, and navigation paths stay strings. Bind editable Markdown as `TextLiteral{source}` when it should be displayed verbatim as Markdown source.
 
