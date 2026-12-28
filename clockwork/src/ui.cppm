@@ -292,7 +292,7 @@ class Node;
 using Component = Node;
 struct CompositeMount;
 
-struct WidgetChanged {};
+struct NodeChanged {};
 
 struct NodeId {
     std::string value;
@@ -334,7 +334,7 @@ struct InputEvent {
     std::uint32_t modifiers = 0;
     std::string keysym;
     std::uint32_t keycode = 0;
-    bool text_input = false; // The native keyboard target is a text editor, including inside a composite widget.
+    bool text_input = false; // The native keyboard target is a text editor, including inside a composite node.
     bool repeat = false;
 };
 
@@ -435,22 +435,22 @@ struct RequiredComponent {
             target.set_text(value);
         })
     decltype(auto) bind(this Self&& target, StateMember<Member> selector) {
-        return std::forward<Self>(target).watch(selector, [](auto& widget, const Value& value) {
-            if constexpr (requires { widget.set(value); }) {
-                widget.set(value);
+        return std::forward<Self>(target).watch(selector, [](auto& node, const Value& value) {
+            if constexpr (requires { node.set(value); }) {
+                node.set(value);
             } else {
-                widget.set_text(value);
+                node.set_text(value);
             }
         });
     }
     template <typename Self, auto Member>
     decltype(auto) bind(this Self&& target, iroha::Entity source, StateMember<Member> selector) {
         using Value = typename MemberValue<decltype(Member)>::type;
-        return std::forward<Self>(target).watch(source, selector, [](auto& widget, const Value& value) {
-            if constexpr (requires { widget.set(value); }) {
-                widget.set(value);
+        return std::forward<Self>(target).watch(source, selector, [](auto& node, const Value& value) {
+            if constexpr (requires { node.set(value); }) {
+                node.set(value);
             } else {
-                widget.set_text(value);
+                node.set_text(value);
             }
         });
     }
@@ -499,10 +499,10 @@ struct MountState {
 
 export namespace clockwork::ui {
 
-struct WidgetRuntime {
-    WidgetRuntime() = default;
-    WidgetRuntime(const WidgetRuntime&) = delete;
-    WidgetRuntime& operator=(const WidgetRuntime&) = delete;
+struct NodeRuntime {
+    NodeRuntime() = default;
+    NodeRuntime(const NodeRuntime&) = delete;
+    NodeRuntime& operator=(const NodeRuntime&) = delete;
 
     std::any source;
     std::vector<Subscription> subscriptions;
@@ -510,41 +510,41 @@ struct WidgetRuntime {
 };
 
 template <typename T, typename = void>
-struct Widget {
+struct NodeBehavior {
     iroha::Behavior<void(const iroha::Component&)> activate;
 };
 
 template <typename T>
-struct Widget<T, std::void_t<decltype(std::declval<T&>().on_change), decltype(std::declval<T&>().value)>> {
+struct NodeBehavior<T, std::void_t<decltype(std::declval<T&>().on_change), decltype(std::declval<T&>().value)>> {
     using Value = std::remove_cvref_t<decltype(std::declval<T&>().value)>;
     iroha::Behavior<void(const iroha::Component&)> activate;
     iroha::Behavior<void(const iroha::Component&, Value)> change;
 };
 
 template <typename T>
-void activate_widget(iroha::Entity entity) {
-    if (auto* instance = iroha::find_component<Widget<T>>(entity)) {
-        const auto& activate = iroha::component_behaviors<Widget<T>>().activate;
+void activate_node(iroha::Entity entity) {
+    if (auto* instance = iroha::find_component<NodeBehavior<T>>(entity)) {
+        const auto& activate = iroha::component_behaviors<NodeBehavior<T>>().activate;
         if (activate) activate(*instance);
     }
 }
 
 template <typename T, typename Value>
-void change_widget(iroha::Entity entity, Value&& value) {
-    if (auto* instance = iroha::find_component<Widget<T>>(entity)) {
-        iroha::component_behaviors<Widget<T>>().change(*instance, std::forward<Value>(value));
+void change_node(iroha::Entity entity, Value&& value) {
+    if (auto* instance = iroha::find_component<NodeBehavior<T>>(entity)) {
+        iroha::component_behaviors<NodeBehavior<T>>().change(*instance, std::forward<Value>(value));
     }
 }
 
 template <typename Present>
-void present_widget(iroha::Entity entity, Present&& present) {
-    auto* runtime = iroha::get<WidgetRuntime>(entity);
+void present_node(iroha::Entity entity, Present&& present) {
+    auto* runtime = iroha::get<NodeRuntime>(entity);
     if (!runtime) return;
     struct Restore {
         iroha::Entity entity;
         bool previous;
         ~Restore() {
-            if (auto* current = iroha::get<WidgetRuntime>(entity)) current->presenting = previous;
+            if (auto* current = iroha::get<NodeRuntime>(entity)) current->presenting = previous;
         }
     };
     const Restore restore{entity, std::exchange(runtime->presenting, true)};
@@ -553,9 +553,9 @@ void present_widget(iroha::Entity entity, Present&& present) {
 
 namespace detail {
 
-inline void widget_changed(iroha::Entity entity) {
+inline void node_changed(iroha::Entity entity) {
     if (iroha::is_alive(entity)) {
-        iroha::emit<WidgetChanged>(entity, {});
+        iroha::emit<NodeChanged>(entity, {});
     }
 }
 
@@ -603,7 +603,7 @@ public:
         });
     }
 
-    void connect(iroha::Entity entity, WidgetRuntime& runtime) const {
+    void connect(iroha::Entity entity, NodeRuntime& runtime) const {
         // Copy the install functions before invoking initial deliveries; a Slot may
         // construct children during an initial delivery.
         auto installers = installers_;
@@ -616,13 +616,13 @@ public:
 private:
     template <typename StateType, typename Handler>
     void install(iroha::Entity source, Handler handler) {
-        installers_.emplace_back([source, handler = std::move(handler)](iroha::Entity entity, WidgetRuntime& runtime) {
+        installers_.emplace_back([source, handler = std::move(handler)](iroha::Entity entity, NodeRuntime& runtime) {
             auto state = detail::resolve_source<StateType>(runtime.source, source);
             auto active_handler = detail::own<Handler>(handler);
             auto callback = [entity, active_handler](const StateUpdate<StateType>& event) {
                 if (auto* target = iroha::get<Target>(entity)) {
                     if ((*active_handler)(*target, event) && event.previous && iroha::is_alive(entity)) {
-                        detail::widget_changed(entity);
+                        detail::node_changed(entity);
                     }
                 }
             };
@@ -631,7 +631,7 @@ private:
         });
     }
 
-    std::vector<std::function<void(iroha::Entity, WidgetRuntime&)>> installers_;
+    std::vector<std::function<void(iroha::Entity, NodeRuntime&)>> installers_;
 };
 
 enum class SequenceDirection { horizontal, vertical, zindex };
@@ -668,12 +668,12 @@ struct Separator : detail::RequiredComponent {
     std::optional<bool> visible;
 };
 
-struct Text : detail::RequiredComponent {
+struct SimpleText : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
     std::string text;
     SimpleTextStyle style = SimpleTextStyle::normal;
-    ComponentSubscriptions<Text> subscriptions;
+    ComponentSubscriptions<SimpleText> subscriptions;
 
     void set_text(std::string value) { text = std::move(value); }
 };
@@ -701,7 +701,7 @@ struct Button : detail::RequiredComponent {
 
     void activate() const {
         if (entity) {
-            activate_widget<Button>(entity);
+            activate_node<Button>(entity);
         } else if (enabled) {
             if (auto click = on_click) click();
         }
@@ -722,14 +722,14 @@ struct IconButton : detail::RequiredComponent {
 
     void activate() const {
         if (entity) {
-            activate_widget<IconButton>(entity);
+            activate_node<IconButton>(entity);
         } else if (enabled) {
             if (auto click = on_click) click();
         }
     }
 };
 
-template <typename Widget>
+template <typename Tag>
 struct BooleanControl : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
@@ -845,7 +845,7 @@ struct TextConsole : detail::RequiredComponent {
 
     void append(std::string text, ConsoleStyle style = ConsoleStyle::normal) {
         entries.push_back({std::move(text), style});
-        if (entity) detail::widget_changed(entity);
+        if (entity) detail::node_changed(entity);
     }
 
     void print(std::string text) { append(std::move(text)); }
@@ -858,7 +858,7 @@ struct TextConsole : detail::RequiredComponent {
     void clear() {
         entries.clear();
         ++buffer_revision;
-        if (entity) detail::widget_changed(entity);
+        if (entity) detail::node_changed(entity);
     }
 
     void submit(std::string text) const;
@@ -870,14 +870,14 @@ struct TextConsole : detail::RequiredComponent {
 };
 
 template <>
-struct Widget<TextConsole> {
+struct NodeBehavior<TextConsole> {
     iroha::Behavior<void(const iroha::Component&)> activate;
     iroha::Behavior<void(const iroha::Component&, std::string)> submit;
 };
 
 inline void TextConsole::submit(std::string text) const {
-    if (auto* instance = entity.component<Widget<TextConsole>>()) {
-        iroha::component_behaviors<Widget<TextConsole>>().submit(*instance, std::move(text));
+    if (auto* instance = entity.component<NodeBehavior<TextConsole>>()) {
+        iroha::component_behaviors<NodeBehavior<TextConsole>>().submit(*instance, std::move(text));
     }
 }
 
@@ -1008,7 +1008,7 @@ struct RadioGroup : detail::RequiredComponent {
                         auto* group = iroha::get<RadioGroup<T>>(entity);
                         auto* current = iroha::get<Radio<T>>(child_entity);
                         if (group && current && group->value != current->value) {
-                            change_widget<RadioGroup<T>>(entity, current->value);
+                            change_node<RadioGroup<T>>(entity, current->value);
                         }
                     }};
         }};
@@ -1072,14 +1072,14 @@ struct Slot : detail::RequiredComponent {
         child = {};
         if (entity) {
             child.bind_parent(entity);
-            detail::widget_changed(entity);
+            detail::node_changed(entity);
         }
     }
     void set_child(Component next) {
         if (entity) {
             auto previous = child();
             if (previous && next.entity() == previous->entity()) return;
-            auto* runtime = iroha::get<WidgetRuntime>(entity);
+            auto* runtime = iroha::get<NodeRuntime>(entity);
             const bool created = !next.entity();
             next = next.realize({}, runtime->source);
             try {
@@ -1093,7 +1093,7 @@ struct Slot : detail::RequiredComponent {
         child = std::move(next);
         if (entity) {
             child.bind_parent(entity);
-            detail::widget_changed(entity);
+            detail::node_changed(entity);
         }
     }
     void mount_child(iroha::Entity parent, const std::any& source) {
@@ -1181,7 +1181,7 @@ struct Tab : detail::RequiredComponent {
     void mount_child(iroha::Entity entity, const std::any& source) {
         if (!entity.get<Name>()) entity.add(Name{name});
         child.realize(entity, source);
-        auto& runtime = *entity.get<WidgetRuntime>();
+        auto& runtime = *entity.get<NodeRuntime>();
         if (title) {
             if (!title->entity()) {
                 auto owner = detail::own<detail::TreeOwner>();
@@ -1197,8 +1197,8 @@ struct Tab : detail::RequiredComponent {
         auto connect_title = [entity, title_observation] {
             *title_observation = {};
             if (const auto header = tab_title_entity(entity)) {
-                *title_observation = detail::listen_entity<WidgetChanged>(header,
-                    [entity](const iroha::Event<WidgetChanged>&) { detail::widget_changed(entity); }, false);
+                *title_observation = detail::listen_entity<NodeChanged>(header,
+                    [entity](const iroha::Event<NodeChanged>&) { detail::node_changed(entity); }, false);
             }
         };
         connect_title();
@@ -1206,10 +1206,10 @@ struct Tab : detail::RequiredComponent {
         runtime.subscriptions.push_back(detail::subscribe_entity<TabTitle>(entity,
             [entity, connect_title](const StateUpdate<TabTitle>&) {
                 connect_title();
-                detail::widget_changed(entity);
+                detail::node_changed(entity);
             }));
         runtime.subscriptions.push_back(detail::subscribe_entity<Name>(entity,
-            [entity](const StateUpdate<Name>&) { detail::widget_changed(entity); }));
+            [entity](const StateUpdate<Name>&) { detail::node_changed(entity); }));
     }
 };
 
@@ -1229,7 +1229,7 @@ struct TabsContainer : detail::RequiredComponent {
 // Tab selection is committed in the model so multiple presentations agree.
 inline bool select_tab(iroha::Entity entity, std::size_t index) {
     auto* tabs = entity.get<TabsContainer>();
-    auto* runtime = entity.get<WidgetRuntime>();
+    auto* runtime = entity.get<NodeRuntime>();
     auto children = entity.children();
     if (!tabs || !runtime || runtime->presenting || index >= children.size() || tabs->selected == index) return false;
     const auto tab = children[index];
@@ -1427,44 +1427,44 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
     constexpr bool clickable = std::same_as<T, Button> || std::same_as<T, IconButton>;
     constexpr bool console = std::same_as<T, TextConsole>;
     constexpr bool rich_text = std::same_as<T, RichText>;
-    if (!iroha::find_component_definition<Widget<T>>()) {
-        Widget<T> behaviors;
+    if (!iroha::find_component_definition<NodeBehavior<T>>()) {
+        NodeBehavior<T> behaviors;
         if constexpr (clickable) {
             behaviors.activate = [](const iroha::Component& self) {
-                auto* runtime = self.shared<WidgetRuntime>();
+                auto* runtime = self.shared<NodeRuntime>();
                 if (runtime && !runtime->presenting && self.shared<T>()->enabled) {
                     iroha::emit<Clicked>(self.entity(), {});
                 }
             };
-        } else if constexpr (requires(const T& widget) { widget.activate(); }) {
+        } else if constexpr (requires(const T& node) { node.activate(); }) {
             behaviors.activate = [](const iroha::Component& self) {
                 self.shared<T>()->activate();
             };
         }
         if constexpr (requires { behaviors.change; }) {
-            behaviors.change = [](const iroha::Component& self, typename Widget<T>::Value value) {
-                auto* runtime = self.shared<WidgetRuntime>();
+            behaviors.change = [](const iroha::Component& self, typename NodeBehavior<T>::Value value) {
+                auto* runtime = self.shared<NodeRuntime>();
                 if (runtime && !runtime->presenting) {
-                    iroha::emit<InputChanged<typename Widget<T>::Value>>(self.entity(), {std::move(value)});
+                    iroha::emit<InputChanged<typename NodeBehavior<T>::Value>>(self.entity(), {std::move(value)});
                 }
             };
         }
         if constexpr (console) {
             behaviors.submit = [](const iroha::Component& self, std::string text) {
-                auto* runtime = self.shared<WidgetRuntime>();
+                auto* runtime = self.shared<NodeRuntime>();
                 if (runtime && !runtime->presenting && !text.empty()) {
                     iroha::emit<ConsoleSubmitted>(self.entity(), {std::move(text)});
                 }
             };
         }
-        auto definition = iroha::ComponentDefinition<Widget<T>>{
+        auto definition = iroha::ComponentDefinition<NodeBehavior<T>>{
             .behaviors = std::move(behaviors),
             .shared = {
                 iroha::require_payload<T>([]() -> std::unique_ptr<T> {
                     if constexpr (std::default_initializable<T>) return std::make_unique<T>();
-                    throw std::logic_error("Clockwork widget requires a recipe");
+                    throw std::logic_error("Clockwork node requires a recipe");
                 }),
-                iroha::require_payload<WidgetRuntime>()
+                iroha::require_payload<NodeRuntime>()
             }
         };
         if constexpr (rich_text) {
@@ -1472,49 +1472,49 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
         }
         iroha::define(std::move(definition));
     }
-    auto& runtime = iroha::create_payload<WidgetRuntime>(entity);
+    auto& runtime = iroha::create_payload<NodeRuntime>(entity);
     runtime.source = source;
-    auto& widget = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
-    widget.owner = entity;
-    if constexpr (requires { widget.node_id.reset(); }) {
-        widget.node_id.reset();
+    auto& node = iroha::create_payload<T>(entity, std::any_cast<const T&>(recipe));
+    node.owner = entity;
+    if constexpr (requires { node.node_id.reset(); }) {
+        node.node_id.reset();
     }
-    if constexpr (requires { widget.layout_sizing; }) {
-        if (widget.layout_sizing) {
-            const auto sizing = *widget.layout_sizing;
-            widget.layout_sizing.reset();
+    if constexpr (requires { node.layout_sizing; }) {
+        if (node.layout_sizing) {
+            const auto sizing = *node.layout_sizing;
+            node.layout_sizing.reset();
             iroha::create_payload<LayoutSizing>(entity, sizing);
         }
         runtime.subscriptions.push_back(detail::subscribe_entity<LayoutSizing>(entity,
-            [entity](const StateUpdate<LayoutSizing>&) { detail::widget_changed(entity); }));
+            [entity](const StateUpdate<LayoutSizing>&) { detail::node_changed(entity); }));
     }
-    if constexpr (requires { widget.visible.reset(); }) {
-        if (widget.visible) {
-            const bool visible = *widget.visible;
-            widget.visible.reset();
+    if constexpr (requires { node.visible.reset(); }) {
+        if (node.visible) {
+            const bool visible = *node.visible;
+            node.visible.reset();
             iroha::create_payload<NodePresentation>(entity, NodePresentation{.visible = visible});
         }
         runtime.subscriptions.push_back(detail::subscribe_entity<NodePresentation>(entity,
-            [entity](const StateUpdate<NodePresentation>&) { detail::widget_changed(entity); }));
+            [entity](const StateUpdate<NodePresentation>&) { detail::node_changed(entity); }));
     }
     if constexpr (rich_text) {
-        if (widget.markdown_source) {
-            const auto source_text = std::move(*widget.markdown_source);
-            widget.markdown_source.reset();
+        if (node.markdown_source) {
+            const auto source_text = std::move(*node.markdown_source);
+            node.markdown_source.reset();
             iroha::create_payload<RichTextContent>(entity, RichTextContent{.markdown_source = source_text});
         }
     }
-    iroha::create_component<Widget<T>>(entity);
+    iroha::create_component<NodeBehavior<T>>(entity);
     if constexpr (clickable) {
-        widget.entity = entity;
+        node.entity = entity;
         runtime.subscriptions.push_back(detail::listen_entity<Clicked>(entity, [entity](const iroha::Event<Clicked>&) {
-            if (auto* component = iroha::find_component<Widget<T>>(entity)) {
+            if (auto* component = iroha::find_component<NodeBehavior<T>>(entity)) {
                 if (auto click = component->template shared<T>()->on_click) click();
             }
         }));
     }
     if constexpr (console) {
-        widget.entity = entity;
+        node.entity = entity;
         runtime.subscriptions.push_back(detail::listen_entity<ConsoleSubmitted>(entity,
             [entity](const iroha::Event<ConsoleSubmitted>& event) {
                 if (event.emitter != entity) return;
@@ -1527,11 +1527,11 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
                 }
             }));
     }
-    if constexpr (requires { typename Widget<T>::Value; }) {
-        using Value = typename Widget<T>::Value;
+    if constexpr (requires { typename NodeBehavior<T>::Value; }) {
+        using Value = typename NodeBehavior<T>::Value;
         runtime.subscriptions.push_back(detail::listen_entity<InputChanged<Value>>(entity,
             [entity](const iroha::Event<InputChanged<Value>>& event) {
-                if (auto* component = iroha::find_component<Widget<T>>(entity)) {
+                if (auto* component = iroha::find_component<NodeBehavior<T>>(entity)) {
                     if (auto change = component->template shared<T>()->on_change) change(event.data->value);
                 }
             }));
@@ -1541,29 +1541,29 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             current->owner = entity;
             if constexpr (clickable || console) current->entity = entity;
         }
-        detail::widget_changed(entity);
+        detail::node_changed(entity);
     }));
     if constexpr (rich_text) {
         runtime.subscriptions.push_back(detail::subscribe_entity<RichTextContent>(entity,
-            [entity](const StateUpdate<RichTextContent>&) { detail::widget_changed(entity); }));
+            [entity](const StateUpdate<RichTextContent>&) { detail::node_changed(entity); }));
     }
     if constexpr (requires(T& target) { target.build_into(entity); }) {
-        widget.build_into(entity);
+        node.build_into(entity);
     }
     if constexpr (requires(T& target) { target.children; }) {
         if constexpr (std::same_as<T, TabsContainer>) {
             if (!entity.component<iroha::ParentOf>()) entity.add<iroha::ParentOf>();
-            for (const auto& child : widget.children) {
+            for (const auto& child : node.children) {
                 if (!child.template get_if<Tab>()) throw std::invalid_argument("TabsContainer requires Tab children");
             }
-            if (!widget.children.empty() && widget.selected >= widget.children.size()) {
+            if (!node.children.empty() && node.selected >= node.children.size()) {
                 throw std::invalid_argument("Initial selected tab is out of range");
             }
         }
-        for (auto& child : widget.children) child = child.realize(entity, source);
+        for (auto& child : node.children) child = child.realize(entity, source);
     }
     if constexpr (requires(T& target) { target.mount_child(entity, source); }) {
-        widget.mount_child(entity, source);
+        node.mount_child(entity, source);
     }
     if constexpr (detail::HasFallback<T>) {
         std::size_t depth = 0;
@@ -1573,10 +1573,10 @@ void Node::populate(iroha::Entity entity, const std::any& recipe, const std::any
             if (!ancestor || !ancestor->fallback_) break;
             if (++depth >= 32) throw std::logic_error("Clockwork fallback chain exceeds 32 steps");
         }
-        (void)widget.fallback().realize(entity, source);
+        (void)node.fallback().realize(entity, source);
     }
     if constexpr (requires(T& target) { target.subscriptions.connect(entity, runtime); }) {
-        widget.subscriptions.connect(entity, runtime);
+        node.subscriptions.connect(entity, runtime);
     }
 }
 

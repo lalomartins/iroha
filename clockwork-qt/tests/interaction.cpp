@@ -86,9 +86,9 @@ void verify_native_interactions() {
 
 void verify_input_events() {
     auto root = Node{Column{.children = {
-        Text{.node_id = "label", .text = "Label"},
+        SimpleText{.node_id = "label", .text = "Label"},
         Input<>{.node_id = "input"},
-        Column{.node_id = "hidden", .visible = false, .children = {Text{.text = "Hidden"}}},
+        Column{.node_id = "hidden", .visible = false, .children = {SimpleText{.text = "Hidden"}}},
     }}}.create();
     const auto label = find_node(root, "label");
     const auto input = find_node(root, "input");
@@ -148,9 +148,9 @@ void verify_input_events() {
 
 void verify_node_presentation() {
     auto root = Node{Column{.children = {
-        Text{.node_id = "hidden-text", .visible = false, .text = "Hidden text"},
+        SimpleText{.node_id = "hidden-text", .visible = false, .text = "Hidden text"},
         Button{.node_id = "hidden-button", .visible = false, .text = "Hidden button"},
-        Text{.node_id = "default-text", .text = "Default visible"},
+        SimpleText{.node_id = "default-text", .text = "Default visible"},
     }}}.create();
     {
         QWidget window;
@@ -170,27 +170,27 @@ void verify_node_presentation() {
         check(!hidden_label->isVisible() && !hidden_button->isVisible() && default_label->isVisible(),
             "NodePresentation did not hide arbitrary nodes or default to visible");
         const auto hidden_text = find_node(root, "hidden-text");
-        hidden_text.get<Text>()->show();
+        hidden_text.get<SimpleText>()->show();
         QApplication::processEvents();
-        check(hidden_label->isVisible(), "Text node did not become visible on show()");
-        hidden_text.get<Text>()->hide();
+        check(hidden_label->isVisible(), "SimpleText node did not become visible on show()");
+        hidden_text.get<SimpleText>()->hide();
         QApplication::processEvents();
-        check(!hidden_label->isVisible(), "Text node did not become hidden on hide()");
+        check(!hidden_label->isVisible(), "SimpleText node did not become hidden on hide()");
         const auto hidden_button_entity = find_node(root, "hidden-button");
         hidden_button_entity.get<Button>()->show();
         QApplication::processEvents();
         check(hidden_button->isVisible(), "Button node did not become visible on show()");
         const auto default_entity = find_node(root, "default-text");
-        default_entity.get<Text>()->show();
+        default_entity.get<SimpleText>()->show();
         QApplication::processEvents();
         check(default_label->isVisible() && !default_entity.get<NodePresentation>(),
             "show() on an absent payload changed visibility or created a payload");
-        default_entity.get<Text>()->hide();
+        default_entity.get<SimpleText>()->hide();
         QApplication::processEvents();
         check(!default_label->isVisible() && default_entity.get<NodePresentation>()
             && !default_entity.get<NodePresentation>()->visible,
             "hide() did not add a hidden payload");
-        default_entity.get<Text>()->show();
+        default_entity.get<SimpleText>()->show();
         QApplication::processEvents();
         check(default_label->isVisible() && default_entity.get<NodePresentation>()->visible,
             "show() did not restore visibility");
@@ -324,9 +324,9 @@ void verify_output_only_console() {
 void verify_table() {
     int clicks = 0;
     auto root = Node{Table{.headers = {"Name", "Description", "Quantity", "Action"}, .children = {
-        Text{.node_id = "cell", .text = "Apple"},
-        Text{.text = "A small ripe apple with red and green skin."},
-        Row{.children = {Input<int>{.value = 3, .min = 1, .max = 12}, Text{.text = "/12"}}},
+        SimpleText{.node_id = "cell", .text = "Apple"},
+        SimpleText{.text = "A small ripe apple with red and green skin."},
+        Row{.children = {Input<int>{.value = 3, .min = 1, .max = 12}, SimpleText{.text = "/12"}}},
         Button{.text = "Use", .on_click = [&] { ++clicks; }},
     }}}.create();
     {
@@ -346,7 +346,7 @@ void verify_table() {
         check(label && button && label->text() == "Apple", "Table cells missing");
         button->click();
         check(clicks == 1, "Table cell button did not activate");
-        find_node(root, "cell").update<Text>([](Text& text) { text.set_text("Pear"); });
+        find_node(root, "cell").update<SimpleText>([](SimpleText& text) { text.set_text("Pear"); });
         check(label->text() == "Pear", "Table cell did not refresh");
     }
     root.destroy_tree();
@@ -355,14 +355,14 @@ void verify_table() {
 void verify_layout_sizing() {
     auto root = Node{Column{.children = {
         Row{.node_id = "sizing-row", .children = {
-            Text{.node_id = "fixed-cell", .text = "Fixed"}.fixed(120.f),
-            Text{.node_id = "min-cell", .text = "Min"}.shrink(),
-            Text{.node_id = "grow-cell", .text = "Grow"}.grow(),
-            Text{.node_id = "weight-cell", .text = "Weight"}.grow(2.f),
+            SimpleText{.node_id = "fixed-cell", .text = "Fixed"}.fixed(120.f),
+            SimpleText{.node_id = "min-cell", .text = "Min"}.shrink(),
+            SimpleText{.node_id = "grow-cell", .text = "Grow"}.grow(),
+            SimpleText{.node_id = "weight-cell", .text = "Weight"}.grow(2.f),
         }},
         Table{.headers = {"Label", "Fixed", "Value"}, .children = {
-            Text{.node_id = "table-shrink", .text = "Name"}.shrink(),
-            Text{.node_id = "table-fixed", .text = "Placeholder"}.fixed(90.f),
+            SimpleText{.node_id = "table-shrink", .text = "Name"}.shrink(),
+            SimpleText{.node_id = "table-fixed", .text = "Placeholder"}.fixed(90.f),
             Input<>{.value = "Ferry"},
         }},
     }}}.create();
@@ -584,8 +584,8 @@ void verify_gallery_rich_text() {
 
 void verify_tabs() {
     auto root = Node{TabsContainer{.children = {
-        Tab{.node_id = "common", .name = "Common controls", .child = Text{.text = "Controls"}},
-        Tab{.node_id = "console-tab", .name = "Console", .title = Text{.text = "Custom title"},
+        Tab{.node_id = "common", .name = "Common controls", .child = SimpleText{.text = "Controls"}},
+        Tab{.node_id = "console-tab", .name = "Console", .title = SimpleText{.text = "Custom title"},
             .child = TextConsole{.node_id = "console"}},
     }}}.create();
     const auto common = find_node(root, "common");
@@ -614,7 +614,7 @@ void verify_tabs() {
         check(select_tab(root, 0) && native->currentIndex() == 0 && selections == 2,
             "Model selection did not update the native tabs");
         common.set(Name{"Renamed"});
-        title.update<Text>([](Text& text) { text.set_text("Changed title"); });
+        title.update<SimpleText>([](SimpleText& text) { text.set_text("Changed title"); });
         check(native->tabText(0) == "Renamed" && header->text() == "Changed title", "Tab label refresh failed");
         console_tab.set(TabTitle{});
         check(native->tabText(1) == "Console" && !native->tabBar()->tabButton(1, QTabBar::LeftSide),

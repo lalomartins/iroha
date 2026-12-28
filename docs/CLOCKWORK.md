@@ -2,13 +2,13 @@
 
 ## Design commitments
 
-Clockwork is a general interactive interface toolkit, not a desktop-only GUI framework. Desktop/mobile applications, game HUDs and menus, diegetic world interfaces and XR are first-class architectural targets. Applications must be able to express their own design language, including replacing widget presentation, not merely choosing a palette.
+Clockwork is a general interactive interface toolkit, not a desktop-only GUI framework. Desktop/mobile applications, game HUDs and menus, diegetic world interfaces and XR are first-class architectural targets. Applications must be able to express their own design language, including replacing node presentation, not merely choosing a palette.
 
 Keep these responsibilities distinct:
 
 | Responsibility | Examples |
 |---|---|
-| Semantic widget | value, enabled state, activation, validation, application events |
+| Semantic node | value, enabled state, activation, validation, application events |
 | Presentation | geometry, layout, style, animation, visual feedback, interaction mapping |
 | Rendering | drawing shapes/text/images; eventually meshes/materials/compositing |
 | Platform/interaction integration | windows, device events, input translation, IME, clipboard, DPI, lifecycle |
@@ -23,7 +23,7 @@ Separate raw physical events from semantic interaction. Mouse click, touch, keyb
 
 ## Entities and construction
 
-Every live Clockwork node, including a Composite, has its own Iroha Entity. The Composite's visual root is a child Entity. Layouts use the core Parent/Children hierarchy, while Slots and Boxes use WrapperOf for their single child. Widget types such as `Text` and `Button` are shared Payloads on live nodes. Their `Widget<T>` Component definitions supply applicable semantic Behaviors, such as activation or input changes.
+Every live Clockwork node, including a Composite, has its own Iroha Entity. The Composite's visual root is a child Entity. Layouts use the core Parent/Children hierarchy, while Slots and Boxes use WrapperOf for their single child. Node types such as `SimpleText` and `Button` are shared Payloads on live nodes. Their `NodeBehavior<T>` Component definitions supply applicable semantic Behaviors, such as activation or input changes.
 
 `Node` is the type-erased DSL recipe and live entity handle; the original `Component` name remains as an alias for existing recipes. A recipe's `factory()` returns an Iroha Factory. Calling it produces a fresh entity tree. A live node is retrieved using `Node::from_entity(entity)`. Destroy an owned tree with `iroha::destroy_tree(entity)`.
 
@@ -57,8 +57,8 @@ The live `NodeId` Payload is the source of truth. Lookup follows the current Iro
 
 ```cpp
 Table{.headers = {"Item", "Action"}, .children = {
-    Text{.text = "Apple"}, Button{.text = "Use"},
-    Text{.text = "Waterskin"}, Button{.text = "Use"},
+    SimpleText{.text = "Apple"}, Button{.text = "Use"},
+    SimpleText{.text = "Waterskin"}, Button{.text = "Use"},
 }};
 ```
 
@@ -68,27 +68,27 @@ A node can carry a `LayoutSizing` Payload to guide how a Row, Column or Table al
 
 ```cpp
 Row{.children = {
-    Text{.text = "Name"}.shrink(),      // min: natural size, no grow
+    SimpleText{.text = "Name"}.shrink(),      // min: natural size, no grow
     Input<>{}.grow(),                    // max: take available space (default)
     Button{.text = "Go"}.fixed(80.f),    // dp: fixed extent along the layout axis
-    Text{.text = "Detail"}.grow(2.f),    // weight: share space 1:2 with grow()
+    SimpleText{.text = "Detail"}.grow(2.f),    // weight: share space 1:2 with grow()
 }};
 ```
 
-`shrink()`, `grow()`, `fixed(value)` and `grow(weight)` are fluent helpers on widget recipes; the recipe materializes them as a live `LayoutSizing` payload. Layouts read the payload from each child, while Tables read it from cells to size their columns. Updating the payload triggers a layout refresh. Qt applies these hints on a best-effort basis, so exact results are not guaranteed.
+`shrink()`, `grow()`, `fixed(value)` and `grow(weight)` are fluent helpers on node recipes; the recipe materializes them as a live `LayoutSizing` payload. Layouts read the payload from each child, while Tables read it from cells to size their columns. Updating the payload triggers a layout refresh. Qt applies these hints on a best-effort basis, so exact results are not guaranteed.
 
 ## Visibility and NodePresentation
 
 Every required node recipe accepts an optional `.visible` flag, defaulting to true. Supplying it creates the shared optional `NodePresentation` payload; when the payload is absent, the node is visible. `NodePresentation` is the shared place for node-wide presentation properties beyond visibility.
 
 ```cpp
-Column{.visible = false, .children = {Text{.text = "Hidden"}}};
+Column{.visible = false, .children = {SimpleText{.text = "Hidden"}}};
 ```
 
-Hiding a node affects presentation only: its live children, subscriptions and state are retained. Updating an existing `NodePresentation` payload with `entity.set(NodePresentation{.visible = true})` refreshes the presentation. The widget payload's fluent `.hide()` and `.show()` helpers update it as well: `hide()` creates the payload if absent and updates subscribers; `show()` only updates an existing payload and does nothing when the payload is absent. Both helpers can also be chained on recipes.
+Hiding a node affects presentation only: its live children, subscriptions and state are retained. Updating an existing `NodePresentation` payload with `entity.set(NodePresentation{.visible = true})` refreshes the presentation. The node payload's fluent `.hide()` and `.show()` helpers update it as well: `hide()` creates the payload if absent and updates subscribers; `show()` only updates an existing payload and does nothing when the payload is absent. Both helpers can also be chained on recipes.
 
 ```cpp
-find_node(root, "label").get<Text>()->hide();
+find_node(root, "label").get<SimpleText>()->hide();
 ```
 
 ## Observable state and bindings
@@ -96,14 +96,14 @@ find_node(root, "label").get<Text>()->hide();
 The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:
 
 ```cpp
-Text{}.watch(game, Score{}, [](Text& text, int score) {
+SimpleText{}.watch(game, Score{}, [](SimpleText& text, int score) {
     text.set_text(std::to_string(score));
 });
 
 Input<int>{}.bind_two_way(game, Score{});
 ```
 
-`Score` is a typed `StateMember` selector. When the source is omitted, the binding uses the current Composite context. Watchers subscribe directly to Iroha and release their observation when their node is destroyed. Typed widget data remains accessible through the Entity, and widget updates invalidate the presentation via propagating `WidgetChanged` events. Presentation dispatch uses a scoped guard to prevent synchronous input feedback.
+`Score` is a typed `StateMember` selector. When the source is omitted, the binding uses the current Composite context. Watchers subscribe directly to Iroha and release their observation when their node is destroyed. Typed node data remains accessible through the Entity, and node updates invalidate the presentation via propagating `NodeChanged` events. Presentation dispatch uses a scoped guard to prevent synchronous input feedback.
 
 Calling a Composite with no arguments gives it fresh state on each construction. `Child.with(entity)` uses the specified Entity's Payload. `Child(context)` and `Child.with(context.state())` use the context's source; `Child(context, Member{})` and `Child.with(context.project(Member{}))` select a writable member view.
 
@@ -120,7 +120,7 @@ Box{
     .border_width = 2,
     .border_radius = 10,
     .background_color = 0x303B82F6,
-    .child = Text{.text = "Rounded Box"},
+    .child = SimpleText{.text = "Rounded Box"},
 }
 ```
 
@@ -136,7 +136,7 @@ TabsContainer{.children = {
         Button{.text = "Click me"},
         Slider{.value = 0.5f},
     }}},
-    Tab{.name = "Console", .title = Text{.text = "Console", .style = SimpleTextStyle::strong},
+    Tab{.name = "Console", .title = SimpleText{.text = "Console", .style = SimpleTextStyle::strong},
         .child = TextConsole{}},
 }}
 ```
@@ -188,7 +188,7 @@ iroha::listen<Clicked>(ui_root, [game](const iroha::Event<Clicked>& event) {
 });
 ```
 
-`on_click` and `on_change` remain DSL sugar for local event listeners. They react only to their own widget's events. Interaction Behaviors emit events even without such callbacks; a listener decides whether to commit a proposed input value. Programmatic presentation refreshes suppress interaction emission to prevent feedback.
+`on_click` and `on_change` remain DSL sugar for local event listeners. They react only to their own node's events. Interaction Behaviors emit events even without such callbacks; a listener decides whether to commit a proposed input value. Programmatic presentation refreshes suppress interaction emission to prevent feedback.
 
 ## TextConsole
 

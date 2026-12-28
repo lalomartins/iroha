@@ -24,10 +24,10 @@ const auto CounterDemo = Composite<CounterState>{
     .node_id = "counter",
     .build = [](auto context) -> Node {
         return Sequence{.node_id = "counter-controls", .children = {
-            Text{.node_id = "count-label"}
+            SimpleText{.node_id = "count-label"}
             .watch(
                 Count{},
-                [](Text& target, int count) {
+                [](SimpleText& target, int count) {
                     target.set_text(
                         "Button clicked " + std::to_string(count) + " times");
                 }),

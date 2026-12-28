@@ -114,8 +114,8 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
-        auto* widget = qobject_cast<QWidget*>(watched);
-        if (!widget || (widget != window_ && !window_->isAncestorOf(widget))) return false;
+        auto* view = qobject_cast<QWidget*>(watched);
+        if (!view || (view != window_ && !window_->isAncestorOf(view))) return false;
         const auto type = event->type();
         const bool keyboard = type == QEvent::KeyPress || type == QEvent::KeyRelease;
         const bool pointer = type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
@@ -124,9 +124,9 @@ protected:
         auto* native = static_cast<QInputEvent*>(event);
         const auto global = pointer ? static_cast<QMouseEvent*>(event)->globalPosition() : QPointF(QCursor::pos());
         // Qt may deliver an ignored event to ancestors; Clockwork already bubbles it.
-        if (last_target_ && widget->isAncestorOf(last_target_) && widget != last_target_ && type == last_type_
+        if (last_target_ && view->isAncestorOf(last_target_) && view != last_target_ && type == last_type_
             && native->timestamp() == last_timestamp_ && (keyboard ? event == last_event_ : global == last_position_)) return false;
-        last_target_ = widget;
+        last_target_ = view;
         last_event_ = event;
         last_type_ = type;
         last_timestamp_ = native->timestamp();
@@ -134,7 +134,7 @@ protected:
         clear_target_.start(0);
 
         auto emitter = root_();
-        for (auto* target = widget; target != window_; target = target->parentWidget()) {
+        for (auto* target = view; target != window_; target = target->parentWidget()) {
             const auto value = target->property(node_property);
             if (value.isValid()) {
                 emitter = iroha::Entity{value.toUInt()};
@@ -154,7 +154,7 @@ protected:
             input.keysym = keysym(key);
             input.keycode = key.nativeScanCode();
             input.repeat = key.isAutoRepeat();
-            for (auto* target = widget; target && target != window_; target = target->parentWidget()) {
+            for (auto* target = view; target && target != window_; target = target->parentWidget()) {
                 if (qobject_cast<QLineEdit*>(target) || qobject_cast<QPlainTextEdit*>(target) || qobject_cast<QAbstractSpinBox*>(target)) {
                     input.text_input = true;
                     break;
@@ -165,7 +165,7 @@ protected:
             input.buttons = static_cast<std::uint32_t>(mouse.buttons().toInt());
             input.button = static_cast<std::uint32_t>(mouse.button());
         }
-        const QPointer<QWidget> guard(widget);
+        const QPointer<QWidget> guard(view);
         emitter.emit(std::move(input));
         return guard.isNull();
     }
@@ -181,36 +181,36 @@ private:
     QTimer clear_target_;
 };
 
-struct Rendered {
-    std::unique_ptr<QWidget> widget;
+struct Realization {
+    std::unique_ptr<QWidget> view;
     std::function<void()> refresh = [] {};
 };
 
-Rendered render(const Component& component, const RadioGroupView& group = {}, int fallback_depth = 0);
+Realization render(const Component& component, const RadioGroupView& group = {}, int fallback_depth = 0);
 
-Rendered render_icon_button(iroha::Entity entity) {
-    auto widget = std::make_unique<QToolButton>();
+Realization render_icon_button(iroha::Entity entity) {
+    auto view = std::make_unique<QToolButton>();
     auto callback = std::make_shared<std::function<void()>>();
-    QObject::connect(widget.get(), &QToolButton::clicked, widget.get(), [callback] {
+    QObject::connect(view.get(), &QToolButton::clicked, view.get(), [callback] {
         const auto invoke = *callback;
         if (invoke) {
             invoke();
         }
     });
-    auto refresh = [widget = widget.get(), entity, callback] {
+    auto refresh = [view = view.get(), entity, callback] {
         const auto& button = *iroha::get<IconButton>(entity);
         QStyleOption option;
-        option.initFrom(widget);
+        option.initFrom(view);
         const auto pixmap = button.icon == Icons::back ? QStyle::SP_ArrowBack : QStyle::SP_ArrowForward;
-        widget->setIcon(widget->style()->standardIcon(pixmap, &option, widget));
+        view->setIcon(view->style()->standardIcon(pixmap, &option, view));
         const auto label = QString::fromStdString(button.label);
-        widget->setAccessibleName(label);
-        widget->setToolTip(label);
-        widget->setEnabled(button.enabled);
-        *callback = [entity] { activate_widget<IconButton>(entity); };
+        view->setAccessibleName(label);
+        view->setToolTip(label);
+        view->setEnabled(button.enabled);
+        *callback = [entity] { activate_node<IconButton>(entity); };
     };
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
 bool horizontal_direction(QBoxLayout::Direction direction) {
@@ -241,7 +241,7 @@ int layout_stretch(const LayoutSizing* sizing) {
 
 struct SizableChild {
     iroha::Entity entity;
-    QWidget* widget = nullptr;
+    QWidget* view = nullptr;
     std::function<void()> refresh;
     bool fixed = false;
     int saved_min = 0;
@@ -254,31 +254,31 @@ void apply_layout_sizing(QBoxLayout& layout, bool horizontal, int index, Sizable
     if (layout.stretch(index) != stretch) layout.setStretch(index, stretch);
     if (sizing && sizing->mode == SizingMode::dp) {
         if (!child.fixed) {
-            child.saved_min = horizontal ? child.widget->minimumWidth() : child.widget->minimumHeight();
-            child.saved_max = horizontal ? child.widget->maximumWidth() : child.widget->maximumHeight();
+            child.saved_min = horizontal ? child.view->minimumWidth() : child.view->minimumHeight();
+            child.saved_max = horizontal ? child.view->maximumWidth() : child.view->maximumHeight();
             child.fixed = true;
         }
         const int extent = fixed_extent(sizing->value);
         if (horizontal) {
-            if (child.widget->minimumWidth() != extent || child.widget->maximumWidth() != extent) {
-                child.widget->setFixedWidth(extent);
+            if (child.view->minimumWidth() != extent || child.view->maximumWidth() != extent) {
+                child.view->setFixedWidth(extent);
             }
-        } else if (child.widget->minimumHeight() != extent || child.widget->maximumHeight() != extent) {
-            child.widget->setFixedHeight(extent);
+        } else if (child.view->minimumHeight() != extent || child.view->maximumHeight() != extent) {
+            child.view->setFixedHeight(extent);
         }
     } else if (child.fixed) {
         if (horizontal) {
-            child.widget->setMinimumWidth(child.saved_min);
-            child.widget->setMaximumWidth(child.saved_max);
+            child.view->setMinimumWidth(child.saved_min);
+            child.view->setMaximumWidth(child.saved_max);
         } else {
-            child.widget->setMinimumHeight(child.saved_min);
-            child.widget->setMaximumHeight(child.saved_max);
+            child.view->setMinimumHeight(child.saved_min);
+            child.view->setMaximumHeight(child.saved_max);
         }
         child.fixed = false;
     }
 }
 
-Rendered render_box(std::span<const iroha::Entity> children,
+Realization render_box(std::span<const iroha::Entity> children,
                     QBoxLayout::Direction direction, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QBoxLayout(direction, container.get());
@@ -288,9 +288,9 @@ Rendered render_box(std::span<const iroha::Entity> children,
     entries.reserve(children.size());
     for (const auto& child : children) {
         auto rendered = render(Node::from_entity(child), group);
-        auto* widget = rendered.widget.release();
-        layout->addWidget(widget, layout_stretch(iroha::get<LayoutSizing>(child)));
-        entries.push_back(SizableChild{child, widget, std::move(rendered.refresh)});
+        auto* view = rendered.view.release();
+        layout->addWidget(view, layout_stretch(iroha::get<LayoutSizing>(child)));
+        entries.push_back(SizableChild{child, view, std::move(rendered.refresh)});
         apply_layout_sizing(*layout, horizontal, static_cast<int>(entries.size() - 1), entries.back());
     }
     return {std::move(container), [layout, horizontal, entries = std::move(entries)]() mutable {
@@ -301,7 +301,7 @@ Rendered render_box(std::span<const iroha::Entity> children,
     }};
 }
 
-Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
+Realization render_stack(iroha::Entity entity, const RadioGroupView& group) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QStackedLayout(container.get());
     layout->setStackingMode(QStackedLayout::StackAll);
@@ -309,8 +309,8 @@ Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
     for (auto child : entity.children()) {
         auto rendered = render(Node::from_entity(child), group);
         // Give each layer a surface so overlapping text stays legible.
-        rendered.widget->setAutoFillBackground(true);
-        layout->addWidget(rendered.widget.release());
+        rendered.view->setAutoFillBackground(true);
+        layout->addWidget(rendered.view.release());
         refresh.push_back(std::move(rendered.refresh));
     }
     if (layout->count() != 0) {
@@ -326,44 +326,44 @@ Rendered render_stack(iroha::Entity entity, const RadioGroupView& group) {
     }};
 }
 
-Rendered with_node_presentation(iroha::Entity entity, Rendered rendered) {
+Realization with_node_presentation(iroha::Entity entity, Realization rendered) {
     const auto is_visible = [entity] {
         const auto* presentation = iroha::get<NodePresentation>(entity);
         return !presentation || presentation->visible;
     };
     const bool initial = is_visible();
-    if (!initial) rendered.widget->hide();
-    auto refresh = [entity, widget = rendered.widget.get(), previous = initial,
+    if (!initial) rendered.view->hide();
+    auto refresh = [entity, view = rendered.view.get(), previous = initial,
                     children = std::move(rendered.refresh)]() mutable {
         const auto* presentation = iroha::get<NodePresentation>(entity);
         const bool next = !presentation || presentation->visible;
         if (next != previous) {
-            widget->setVisible(next);
+            view->setVisible(next);
             previous = next;
         }
         children();
     };
-    return {std::move(rendered.widget), std::move(refresh)};
+    return {std::move(rendered.view), std::move(refresh)};
 }
 
-Rendered render_table(iroha::Entity entity, const Table& table, const RadioGroupView& group) {
+Realization render_table(iroha::Entity entity, const Table& table, const RadioGroupView& group) {
     const auto columns = table.headers.size();
     const auto children = entity.children();
     if (columns == 0 ? !children.empty() : children.size() % columns != 0) {
         throw std::invalid_argument("Clockwork table requires a cell for every column in each row");
     }
-    auto widget = std::make_unique<QTableWidget>();
-    widget->setColumnCount(static_cast<int>(columns));
-    widget->setRowCount(columns ? static_cast<int>(children.size() / columns) : 0);
+    auto view = std::make_unique<QTableWidget>();
+    view->setColumnCount(static_cast<int>(columns));
+    view->setRowCount(columns ? static_cast<int>(children.size() / columns) : 0);
     QStringList headers;
     for (const auto& header : table.headers) headers.append(QString::fromStdString(header));
-    widget->setHorizontalHeaderLabels(headers);
-    widget->verticalHeader()->hide();
-    widget->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    widget->setSelectionMode(QAbstractItemView::NoSelection);
-    widget->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view->setHorizontalHeaderLabels(headers);
+    view->verticalHeader()->hide();
+    view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    view->setSelectionMode(QAbstractItemView::NoSelection);
+    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     std::vector<int> widths;
-    for (const auto& header : headers) widths.push_back(widget->fontMetrics().horizontalAdvance(header) + 20);
+    for (const auto& header : headers) widths.push_back(view->fontMetrics().horizontalAdvance(header) + 20);
     std::vector<std::optional<LayoutSizing>> column_sizing(columns);
     bool explicit_sizing = false;
     std::vector<std::function<void()>> refresh;
@@ -374,50 +374,50 @@ Rendered render_table(iroha::Entity entity, const Table& table, const RadioGroup
             if (!column_sizing[column]) column_sizing[column] = *sizing;
         }
         auto cell = render(Node::from_entity(children[index]), group);
-        auto width = cell.widget->sizeHint().width();
-        if (auto* label = qobject_cast<QLabel*>(cell.widget.get())) {
+        auto width = cell.view->sizeHint().width();
+        if (auto* label = qobject_cast<QLabel*>(cell.view.get())) {
             width = std::max(width, std::min(420, label->fontMetrics().horizontalAdvance(label->text()) + 12));
-        } else if (cell.widget->layout()) {
+        } else if (cell.view->layout()) {
             // Composite cells need room for their controls and adjacent labels.
-            width = std::max(width, cell.widget->minimumSizeHint().width()) + 24;
+            width = std::max(width, cell.view->minimumSizeHint().width()) + 24;
         }
         widths[column] = std::max(widths[column], width);
-        widget->setCellWidget(static_cast<int>(index / columns), static_cast<int>(column), cell.widget.release());
+        view->setCellWidget(static_cast<int>(index / columns), static_cast<int>(column), cell.view.release());
         refresh.push_back(std::move(cell.refresh));
     }
     if (!explicit_sizing) {
         for (std::size_t column = 0; column < widths.size(); ++column) {
-            widget->setColumnWidth(static_cast<int>(column), widths[column]);
+            view->setColumnWidth(static_cast<int>(column), widths[column]);
         }
         if (!widths.empty()) {
             const auto widest = std::max_element(widths.begin(), widths.end()) - widths.begin();
-            widget->horizontalHeader()->setSectionResizeMode(static_cast<int>(widest), QHeaderView::Stretch);
+            view->horizontalHeader()->setSectionResizeMode(static_cast<int>(widest), QHeaderView::Stretch);
         }
     } else {
         for (std::size_t column = 0; column < widths.size(); ++column) {
             const auto& sizing = column_sizing[column];
             const auto mode = sizing ? sizing->mode : SizingMode::max;
-            const auto header = widget->horizontalHeader();
+            const auto header = view->horizontalHeader();
             const int index = static_cast<int>(column);
             if (mode == SizingMode::dp) {
                 header->setSectionResizeMode(index, QHeaderView::Fixed);
-                widget->setColumnWidth(index, fixed_extent(sizing->value));
+                view->setColumnWidth(index, fixed_extent(sizing->value));
             } else if (mode == SizingMode::min) {
                 header->setSectionResizeMode(index, QHeaderView::Fixed);
-                widget->setColumnWidth(index, widths[column]);
+                view->setColumnWidth(index, widths[column]);
             } else {
                 // Qt stretches flexible sections equally; weight ratios are approximate.
                 header->setSectionResizeMode(index, QHeaderView::Stretch);
             }
         }
     }
-    widget->resizeRowsToContents();
-    return {std::move(widget), [refresh = std::move(refresh)] {
+    view->resizeRowsToContents();
+    return {std::move(view), [refresh = std::move(refresh)] {
         for (const auto& cell : refresh) cell();
     }};
 }
 
-void update_text(QLabel& label, const Text& text, QFont font) {
+void update_text(QLabel& label, const SimpleText& text, QFont font) {
     label.setText(QString::fromStdString(text.text));
 
     double scale = 1;
@@ -443,7 +443,7 @@ void update_text(QLabel& label, const Text& text, QFont font) {
 
 }
 
-Rendered render_wrapper(iroha::Entity entity, const RadioGroupView& group, bool hide_empty) {
+Realization render_wrapper(iroha::Entity entity, const RadioGroupView& group, bool hide_empty) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QVBoxLayout(container.get());
     layout->setContentsMargins(0, 0, 0, 0);
@@ -463,20 +463,20 @@ Rendered render_wrapper(iroha::Entity entity, const RadioGroupView& group, bool 
             return;
         }
 
-        Rendered next;
+        Realization next;
         if (child_entity) {
             next = render(Node::from_entity(child_entity), group);
         }
         child_refresh = {};
         if (auto* previous = layout->itemAt(0)) {
-            auto* widget = previous->widget();
-            layout->removeWidget(widget);
-            widget->hide();
-            widget->deleteLater();
+            auto* view = previous->widget();
+            layout->removeWidget(view);
+            view->hide();
+            view->deleteLater();
         }
         mounted = child_entity;
-        if (next.widget) {
-            layout->addWidget(next.widget.release());
+        if (next.view) {
+            layout->addWidget(next.view.release());
             child_refresh = std::move(next.refresh);
         }
         auto* container = layout->parentWidget();
@@ -494,32 +494,32 @@ QString css_color(std::uint32_t argb) {
         .arg(color.red()).arg(color.green()).arg(color.blue()).arg(color.alpha());
 }
 
-Rendered render_decorated_box(iroha::Entity entity, const RadioGroupView& group) {
+Realization render_decorated_box(iroha::Entity entity, const RadioGroupView& group) {
     auto rendered = render_wrapper(entity, group, false);
-    auto* widget = rendered.widget.get();
-    widget->setObjectName(QStringLiteral("clockwork_box_%1").arg(entity.value()));
-    widget->setAttribute(Qt::WA_StyledBackground);
-    auto refresh = [entity, widget, child_refresh = std::move(rendered.refresh)] {
+    auto* view = rendered.view.get();
+    view->setObjectName(QStringLiteral("clockwork_box_%1").arg(entity.value()));
+    view->setAttribute(Qt::WA_StyledBackground);
+    auto refresh = [entity, view, child_refresh = std::move(rendered.refresh)] {
         const auto* box = entity.get<Box>();
         if (!box) return;
         const int width = std::max(0, box->border_width);
         const int radius = std::max(0, box->border_radius);
         const auto style = QStringLiteral("QWidget#%1 { background-color: %2; border: %3px solid %4; border-radius: %5px; }")
-            .arg(widget->objectName()).arg(css_color(box->background_color)).arg(width)
+            .arg(view->objectName()).arg(css_color(box->background_color)).arg(width)
             .arg(css_color(box->border_color)).arg(radius);
-        if (widget->styleSheet() != style) {
-            widget->setStyleSheet(style);
+        if (view->styleSheet() != style) {
+            view->setStyleSheet(style);
             const int inset = std::max(width, radius / 2);
-            widget->layout()->setContentsMargins(inset, inset, inset, inset);
+            view->layout()->setContentsMargins(inset, inset, inset, inset);
         }
         child_refresh();
     };
     refresh();
-    return {std::move(rendered.widget), std::move(refresh)};
+    return {std::move(rendered.view), std::move(refresh)};
 }
 
-Rendered render_tabs(iroha::Entity entity, const RadioGroupView& group) {
-    auto widget = std::make_unique<QTabWidget>();
+Realization render_tabs(iroha::Entity entity, const RadioGroupView& group) {
+    auto view = std::make_unique<QTabWidget>();
     struct Page {
         iroha::Entity tab;
         std::function<void()> refresh;
@@ -529,13 +529,13 @@ Rendered render_tabs(iroha::Entity entity, const RadioGroupView& group) {
     std::vector<Page> pages;
     for (auto tab : entity.children()) {
         auto page = render(Node::from_entity(tab), group);
-        widget->addTab(page.widget.release(), QString{});
+        view->addTab(page.view.release(), QString{});
         pages.push_back({tab, std::move(page.refresh)});
     }
-    auto refresh = [entity, widget = widget.get(), pages = std::move(pages)]() mutable {
+    auto refresh = [entity, view = view.get(), pages = std::move(pages)]() mutable {
         const auto* tabs = entity.get<TabsContainer>();
         if (!tabs) return;
-        const QSignalBlocker blocker(widget);
+        const QSignalBlocker blocker(view);
         for (std::size_t i = 0; i < pages.size(); ++i) {
             auto& page = pages[i];
             const auto index = static_cast<int>(i);
@@ -543,8 +543,8 @@ Rendered render_tabs(iroha::Entity entity, const RadioGroupView& group) {
             const auto label = name ? QString::fromStdString(name->value) : QString{};
             auto title = tab_title_entity(page.tab);
             if (title != page.title) {
-                if (auto* previous = widget->tabBar()->tabButton(index, QTabBar::LeftSide)) {
-                    widget->tabBar()->setTabButton(index, QTabBar::LeftSide, nullptr);
+                if (auto* previous = view->tabBar()->tabButton(index, QTabBar::LeftSide)) {
+                    view->tabBar()->setTabButton(index, QTabBar::LeftSide, nullptr);
                     previous->deleteLater();
                 }
                 page.title = title;
@@ -553,50 +553,50 @@ Rendered render_tabs(iroha::Entity entity, const RadioGroupView& group) {
                     try {
                         auto header = render(Node::from_entity(title));
                         // The title is the native tab's label and clicks select the tab.
-                        header.widget->setAttribute(Qt::WA_TransparentForMouseEvents);
-                        widget->tabBar()->setTabButton(index, QTabBar::LeftSide, header.widget.release());
+                        header.view->setAttribute(Qt::WA_TransparentForMouseEvents);
+                        view->tabBar()->setTabButton(index, QTabBar::LeftSide, header.view.release());
                         page.refresh_title = std::move(header.refresh);
                     } catch (const std::logic_error&) {
                         // A title node unsupported by this adapter uses the Name.
                     }
                 }
             }
-            widget->setTabText(index, page.refresh_title ? QString{} : label);
-            widget->setTabToolTip(index, label);
-            widget->tabBar()->setAccessibleTabName(index, label);
+            view->setTabText(index, page.refresh_title ? QString{} : label);
+            view->setTabToolTip(index, label);
+            view->tabBar()->setAccessibleTabName(index, label);
             if (page.refresh_title) page.refresh_title();
             page.refresh();
         }
         if (!pages.empty() && tabs->selected < pages.size()) {
-            widget->setCurrentIndex(static_cast<int>(tabs->selected));
+            view->setCurrentIndex(static_cast<int>(tabs->selected));
         }
     };
     refresh();
-    QObject::connect(widget.get(), &QTabWidget::currentChanged, widget.get(), [entity](int index) {
+    QObject::connect(view.get(), &QTabWidget::currentChanged, view.get(), [entity](int index) {
         if (index >= 0) select_tab(entity, static_cast<std::size_t>(index));
     });
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
-template <typename Widget, typename Control>
-Rendered render_boolean(iroha::Entity entity) {
-    auto widget = std::make_unique<Widget>();
-    widget->setCheckable(true);
-    auto refresh = [button = widget.get(), entity] {
+template <typename NativeView, typename Control>
+Realization render_boolean(iroha::Entity entity) {
+    auto view = std::make_unique<NativeView>();
+    view->setCheckable(true);
+    auto refresh = [button = view.get(), entity] {
         const auto& control = *iroha::get<Control>(entity);
         button->setChecked(control.value);
-        if constexpr (std::same_as<Widget, QPushButton>) {
+        if constexpr (std::same_as<NativeView, QPushButton>) {
             button->setText(control.value ? QStringLiteral("On") : QStringLiteral("Off"));
         }
     };
-    QObject::connect(widget.get(), &QAbstractButton::clicked, widget.get(),
+    QObject::connect(view.get(), &QAbstractButton::clicked, view.get(),
                      [refresh, entity](bool checked) {
         if (!iroha::is_alive(entity)) return;
         refresh();
-        change_widget<Control>(entity, checked);
+        change_node<Control>(entity, checked);
     });
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
 constexpr int unit_steps = 1000;
@@ -605,37 +605,37 @@ int unit_position(float value) {
     return qRound(ui::detail::unit_value(value) * unit_steps);
 }
 
-Rendered render_slider(iroha::Entity entity) {
-    auto widget = std::make_unique<QSlider>(Qt::Horizontal);
-    widget->setRange(0, unit_steps);
-    widget->setSingleStep(10);
-    auto refresh = [control = widget.get(), entity] {
+Realization render_slider(iroha::Entity entity) {
+    auto view = std::make_unique<QSlider>(Qt::Horizontal);
+    view->setRange(0, unit_steps);
+    view->setSingleStep(10);
+    auto refresh = [control = view.get(), entity] {
         const auto& slider = *iroha::get<Slider>(entity);
         const QSignalBlocker block(control);
         control->setValue(unit_position(slider.value));
     };
-    QObject::connect(widget.get(), &QSlider::valueChanged, widget.get(),
+    QObject::connect(view.get(), &QSlider::valueChanged, view.get(),
                      [refresh, entity](int position) {
         auto* slider = iroha::get<Slider>(entity);
         if (!slider) return;
         const bool controlled = static_cast<bool>(slider->on_change);
-        change_widget<Slider>(entity, static_cast<float>(position) / unit_steps);
+        change_node<Slider>(entity, static_cast<float>(position) / unit_steps);
         if (!controlled && iroha::is_alive(entity)) {
             refresh();
         }
     });
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
-Rendered render_text_input(iroha::Entity entity) {
+Realization render_text_input(iroha::Entity entity) {
     const auto& input = *iroha::get<Input<>>(entity);
     if (input.lines <= 1) {
-        auto widget = std::make_unique<QLineEdit>();
-        QObject::connect(widget.get(), &QLineEdit::textEdited, widget.get(), [entity](const QString& next) {
-            change_widget<Input<>>(entity, next.toStdString());
+        auto view = std::make_unique<QLineEdit>();
+        QObject::connect(view.get(), &QLineEdit::textEdited, view.get(), [entity](const QString& next) {
+            change_node<Input<>>(entity, next.toStdString());
         });
-        auto refresh = [editor = widget.get(), entity, last = std::optional<std::string>{}]() mutable {
+        auto refresh = [editor = view.get(), entity, last = std::optional<std::string>{}]() mutable {
             const auto& input = *iroha::get<Input<>>(entity);
             if (input.on_change || last != input.value) {
                 const auto next = QString::fromStdString(input.value);
@@ -646,18 +646,18 @@ Rendered render_text_input(iroha::Entity entity) {
             }
         };
         refresh();
-        return {std::move(widget), std::move(refresh)};
+        return {std::move(view), std::move(refresh)};
     }
 
-    auto widget = std::make_unique<QPlainTextEdit>();
-    widget->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    widget->setMinimumHeight(input.lines * widget->fontMetrics().lineSpacing() +
-                             2 * widget->frameWidth() + qCeil(2 * widget->document()->documentMargin()));
-    QObject::connect(widget.get(), &QPlainTextEdit::textChanged, widget.get(),
-                     [editor = widget.get(), entity] {
-        change_widget<Input<>>(entity, editor->toPlainText().toStdString());
+    auto view = std::make_unique<QPlainTextEdit>();
+    view->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    view->setMinimumHeight(input.lines * view->fontMetrics().lineSpacing() +
+                             2 * view->frameWidth() + qCeil(2 * view->document()->documentMargin()));
+    QObject::connect(view.get(), &QPlainTextEdit::textChanged, view.get(),
+                     [editor = view.get(), entity] {
+        change_node<Input<>>(entity, editor->toPlainText().toStdString());
     });
-    auto refresh = [editor = widget.get(), entity, last = std::optional<std::string>{}]() mutable {
+    auto refresh = [editor = view.get(), entity, last = std::optional<std::string>{}]() mutable {
         const auto& input = *iroha::get<Input<>>(entity);
         if (input.on_change || last != input.value) {
             const auto next = QString::fromStdString(input.value);
@@ -669,7 +669,7 @@ Rendered render_text_input(iroha::Entity entity) {
         }
     };
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
 class ConsoleEditor final : public QObject {
@@ -762,7 +762,7 @@ private:
 void connect_link_clicks(QTextBrowser& browser, iroha::Entity entity) {
     QObject::connect(&browser, &QTextBrowser::anchorClicked, &browser, [entity](const QUrl& url) {
         if (!entity.is_alive()) return;
-        auto* runtime = iroha::get<WidgetRuntime>(entity);
+        auto* runtime = iroha::get<NodeRuntime>(entity);
         if (!runtime || runtime->presenting) return;
         entity.emit(LinkClicked{url.toString().toStdString()});
     });
@@ -796,7 +796,7 @@ void append_console_entry(QTextBrowser& browser, const ConsoleEntry& entry, bool
     cursor.insertText(QString::fromStdString(entry.text), format);
 }
 
-Rendered render_console(iroha::Entity entity) {
+Realization render_console(iroha::Entity entity) {
     const auto& console = *entity.get<TextConsole>();
     auto container = std::make_unique<QWidget>();
     auto* layout = new QVBoxLayout(container.get());
@@ -859,18 +859,18 @@ Rendered render_console(iroha::Entity entity) {
 }
 
 template <typename T>
-Rendered render_number_input(iroha::Entity entity) {
-    using Widget = std::conditional_t<std::same_as<T, int>, QSpinBox, QDoubleSpinBox>;
-    auto widget = std::make_unique<Widget>();
-    widget->setKeyboardTracking(false);
+Realization render_number_input(iroha::Entity entity) {
+    using NativeView = std::conditional_t<std::same_as<T, int>, QSpinBox, QDoubleSpinBox>;
+    auto view = std::make_unique<NativeView>();
+    view->setKeyboardTracking(false);
     if constexpr (std::same_as<T, float>) {
-        widget->setDecimals(6);
-        widget->setSingleStep(0.1);
+        view->setDecimals(6);
+        view->setSingleStep(0.1);
     }
-    QObject::connect(widget.get(), &Widget::valueChanged, widget.get(), [entity](auto next) {
-        change_widget<Input<T>>(entity, static_cast<T>(next));
+    QObject::connect(view.get(), &NativeView::valueChanged, view.get(), [entity](auto next) {
+        change_node<Input<T>>(entity, static_cast<T>(next));
     });
-    auto refresh = [editor = widget.get(), entity, last = std::optional<T>{}]() mutable {
+    auto refresh = [editor = view.get(), entity, last = std::optional<T>{}]() mutable {
         const auto& input = *iroha::get<Input<T>>(entity);
         const auto next = input.bounded(input.value);
         const QSignalBlocker block(editor);
@@ -885,7 +885,7 @@ Rendered render_number_input(iroha::Entity entity) {
         }
     };
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
 class ControlledRadioButton final : public QRadioButton {
@@ -897,16 +897,16 @@ protected:
     void nextCheckState() override {}
 };
 
-Rendered render_radio(RadioBinding binding) {
-    auto widget = std::make_unique<ControlledRadioButton>(QString::fromStdString(binding.text()));
-    widget->setAutoExclusive(false);
-    auto refresh = [button = widget.get(), selected = std::move(binding.selected), text = std::move(binding.text)] {
+Realization render_radio(RadioBinding binding) {
+    auto view = std::make_unique<ControlledRadioButton>(QString::fromStdString(binding.text()));
+    view->setAutoExclusive(false);
+    auto refresh = [button = view.get(), selected = std::move(binding.selected), text = std::move(binding.text)] {
         button->setText(QString::fromStdString(text()));
         button->setChecked(selected());
     };
-    QObject::connect(widget.get(), &QRadioButton::clicked, widget.get(), std::move(binding.select));
+    QObject::connect(view.get(), &QRadioButton::clicked, view.get(), std::move(binding.select));
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
 void replace_images_with_alt_text(QTextDocument& document) {
@@ -934,14 +934,14 @@ void replace_images_with_alt_text(QTextDocument& document) {
     }
 }
 
-Rendered render_rich_text(iroha::Entity entity) {
-    auto widget = std::make_unique<QTextBrowser>();
-    widget->setOpenLinks(false);
-    widget->setOpenExternalLinks(false);
-    widget->setAccessibleName(QStringLiteral("Rich text"));
-    widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    connect_link_clicks(*widget, entity);
-    auto refresh = [browser = widget.get(), entity, last = std::optional<std::string>{}]() mutable {
+Realization render_rich_text(iroha::Entity entity) {
+    auto view = std::make_unique<QTextBrowser>();
+    view->setOpenLinks(false);
+    view->setOpenExternalLinks(false);
+    view->setAccessibleName(QStringLiteral("Rich text"));
+    view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    connect_link_clicks(*view, entity);
+    auto refresh = [browser = view.get(), entity, last = std::optional<std::string>{}]() mutable {
         const auto* content = iroha::get<RichTextContent>(entity);
         if (!content || (last && *last == content->markdown_source)) return;
         last = content->markdown_source;
@@ -951,10 +951,10 @@ Rendered render_rich_text(iroha::Entity entity) {
         replace_images_with_alt_text(*document);
     };
     refresh();
-    return {std::move(widget), std::move(refresh)};
+    return {std::move(view), std::move(refresh)};
 }
 
-Rendered render_content(const Component& component, const RadioGroupView& group, int fallback_depth) {
+Realization render_content(const Component& component, const RadioGroupView& group, int fallback_depth) {
     auto entity = component.entity();
     if (group.bind) {
         auto binding = group.bind(component);
@@ -966,9 +966,9 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
         return render_box(entity.children(), QBoxLayout::TopToBottom, nested);
     }
     if (auto mount = component.mount()) {
-        Rendered rendered;
+        Realization rendered;
         mount->present([&] { rendered = render(mount->root); });
-        return {std::move(rendered.widget), [entity, refresh = std::move(rendered.refresh)] {
+        return {std::move(rendered.view), [entity, refresh = std::move(rendered.refresh)] {
             if (auto* mount = iroha::get<CompositeMount>(entity)) mount->present(refresh);
         }};
     }
@@ -1028,67 +1028,67 @@ Rendered render_content(const Component& component, const RadioGroupView& group,
         return render_slider(entity);
     }
     if (component.get_if<ProgressBar>()) {
-        auto widget = std::make_unique<QProgressBar>();
-        widget->setTextVisible(false);
-        widget->setRange(0, unit_steps);
-        auto refresh = [bar = widget.get(), entity] {
+        auto view = std::make_unique<QProgressBar>();
+        view->setTextVisible(false);
+        view->setRange(0, unit_steps);
+        auto refresh = [bar = view.get(), entity] {
             bar->setValue(unit_position(iroha::get<ProgressBar>(entity)->value));
         };
         refresh();
-        return {std::move(widget), std::move(refresh)};
+        return {std::move(view), std::move(refresh)};
     }
-    if (component.get_if<Text>()) {
-        auto widget = std::make_unique<QLabel>();
-        widget->setTextFormat(Qt::PlainText);
-        widget->setWordWrap(true);
-        auto refresh = [label = widget.get(), entity, font = widget->font()] {
-            update_text(*label, *iroha::get<Text>(entity), font);
+    if (component.get_if<SimpleText>()) {
+        auto view = std::make_unique<QLabel>();
+        view->setTextFormat(Qt::PlainText);
+        view->setWordWrap(true);
+        auto refresh = [label = view.get(), entity, font = view->font()] {
+            update_text(*label, *iroha::get<SimpleText>(entity), font);
         };
         refresh();
-        return {std::move(widget), refresh};
+        return {std::move(view), refresh};
     }
     if (component.get_if<IconButton>()) {
         return render_icon_button(entity);
     }
     if (component.get_if<Button>()) {
-        auto widget = std::make_unique<QPushButton>();
+        auto view = std::make_unique<QPushButton>();
         auto callback = std::make_shared<std::function<void()>>();
-        QObject::connect(widget.get(), &QPushButton::clicked, widget.get(), [callback] {
+        QObject::connect(view.get(), &QPushButton::clicked, view.get(), [callback] {
             const auto invoke = *callback;
             if (invoke) {
                 invoke();
             }
         });
-        auto refresh = [widget = widget.get(), entity, callback] {
+        auto refresh = [view = view.get(), entity, callback] {
             auto* button = iroha::get<Button>(entity);
-            widget->setText(QString::fromStdString(button->text));
-            widget->setEnabled(button->enabled);
-            *callback = [entity] { activate_widget<Button>(entity); };
+            view->setText(QString::fromStdString(button->text));
+            view->setEnabled(button->enabled);
+            *callback = [entity] { activate_node<Button>(entity); };
         };
         refresh();
-        return {std::move(widget), std::move(refresh)};
+        return {std::move(view), std::move(refresh)};
     }
     if (fallback_depth == 32) {
         throw std::logic_error("Clockwork Qt fallback chain exceeds 32 steps");
     }
     auto fallback = std::make_shared<Component>(component.fallback());
     auto rendered = render(*fallback, group, fallback_depth + 1);
-    return {std::move(rendered.widget), [fallback, refresh = std::move(rendered.refresh)] { refresh(); }};
+    return {std::move(rendered.view), [fallback, refresh = std::move(rendered.refresh)] { refresh(); }};
 }
 
-Rendered render(const Component& component, const RadioGroupView& group, int fallback_depth) {
+Realization render(const Component& component, const RadioGroupView& group, int fallback_depth) {
     auto entity = component.entity();
-    Rendered rendered;
-    present_widget(entity, [&] { rendered = render_content(component, group, fallback_depth); });
-    if (!rendered.widget) throw std::logic_error("Clockwork node is no longer available");
+    Realization rendered;
+    present_node(entity, [&] { rendered = render_content(component, group, fallback_depth); });
+    if (!rendered.view) throw std::logic_error("Clockwork node is no longer available");
     rendered = with_node_presentation(entity, std::move(rendered));
-    if (!rendered.widget->property(node_property).isValid())
-        rendered.widget->setProperty(node_property, entity.value());
-    rendered.widget->setMouseTracking(true);
-    for (auto* child : rendered.widget->findChildren<QWidget*>()) child->setMouseTracking(true);
+    if (!rendered.view->property(node_property).isValid())
+        rendered.view->setProperty(node_property, entity.value());
+    rendered.view->setMouseTracking(true);
+    for (auto* child : rendered.view->findChildren<QWidget*>()) child->setMouseTracking(true);
     auto refresh = std::move(rendered.refresh);
     rendered.refresh = [entity, refresh = std::move(refresh)] {
-        present_widget(entity, refresh);
+        present_node(entity, refresh);
     };
     return rendered;
 }
@@ -1137,23 +1137,23 @@ void Host::set_root(const ui::Component& component) {
 void Host::set_root(iroha::Entity entity) {
     if (entity == root_) return;
     auto root = render(ui::Node::from_entity(entity));
-    auto observer = iroha::listen<WidgetChanged>(entity, [this, lifetime = std::weak_ptr<void>{lifetime_},
-                                                          entity](const iroha::Event<WidgetChanged>&) {
+    auto observer = iroha::listen<NodeChanged>(entity, [this, lifetime = std::weak_ptr<void>{lifetime_},
+                                                          entity](const iroha::Event<NodeChanged>&) {
         if (!lifetime.expired() && root_ == entity && refresh_) refresh_();
     });
     if (root_) iroha::unobserve(root_, observer_);
     refresh_ = {};
     if (auto* previous = layout_->itemAt(0)) {
-        auto* widget = previous->widget();
-        layout_->removeWidget(widget);
-        widget->hide();
-        widget->deleteLater();
+        auto* view = previous->widget();
+        layout_->removeWidget(view);
+        view->hide();
+        view->deleteLater();
     }
     if (owns_root_) iroha::destroy_tree(root_);
     root_ = entity;
     observer_ = observer;
     owns_root_ = false;
-    layout_->addWidget(root.widget.release());
+    layout_->addWidget(root.view.release());
     refresh_ = std::move(root.refresh);
 }
 

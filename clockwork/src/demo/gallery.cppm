@@ -38,11 +38,11 @@ using MarkdownM = StateMember<&GalleryState::markdown>;
 
 const auto Gallery = Composite<GalleryState>{
     .build = [](auto context) -> Component {
-        const auto example_widgets = []() -> std::vector<Component> {
+        const auto example_nodes = []() -> std::vector<Component> {
             return {
-                Text{.text = "First component"},
-                Text{.text = "Second component"},
-                Text{.text = "Third component"},
+                SimpleText{.text = "First component"},
+                SimpleText{.text = "Second component"},
+                SimpleText{.text = "Third component"},
             };
         };
         const auto set_toggle = [context](bool value) {
@@ -94,54 +94,54 @@ const auto Gallery = Composite<GalleryState>{
         return TabsContainer{.children = {Tab{.name = "Common controls", .child = Table{
             .headers = {"Control", "Example"},
             .children = {
-                Text{.text = "Column"}.shrink(),
-                Column{.children = example_widgets()},
-                Text{.text = "Row"}.shrink(),
-                Row{.children = example_widgets()},
-                Text{.text = "Stack"}.shrink(),
-                Stack{.children = example_widgets()},
-                Text{.text = "Box"}.shrink(),
+                SimpleText{.text = "Column"}.shrink(),
+                Column{.children = example_nodes()},
+                SimpleText{.text = "Row"}.shrink(),
+                Row{.children = example_nodes()},
+                SimpleText{.text = "Stack"}.shrink(),
+                Stack{.children = example_nodes()},
+                SimpleText{.text = "Box"}.shrink(),
                 Box{
                     .node_id = "box-demo",
                     .border_color = 0xFF60A5FA,
                     .border_width = 2,
                     .border_radius = 10,
                     .background_color = 0x303B82F6,
-                    .child = Text{.text = "Rounded Box"},
+                    .child = SimpleText{.text = "Rounded Box"},
                 },
-                Text{.text = "Button"}.shrink(),
+                SimpleText{.text = "Button"}.shrink(),
                 Button{
                     .node_id = "demo-button",
                     .text = "Click me!",
                     .on_click = [] { std::puts("Button clicked!"); },
                 },
-                Text{.text = "Text"}.shrink(),
+                SimpleText{.text = "SimpleText"}.shrink(),
                 Column{.children = {
-                    Text{.text = "This is a text component."},
-                    Text{.text = "This is another text component.", .style = SimpleTextStyle::strong},
-                    Text{.text = "This is yet another text component.", .style = SimpleTextStyle::emphasized},
-                    Text{.text = "This is a title text component.", .style = SimpleTextStyle::title},
-                    Text{.text = "This is a header1 text component.", .style = SimpleTextStyle::header1},
-                    Text{.text = "This is a header2 text component.", .style = SimpleTextStyle::header2},
-                    Text{.text = "This is a header3 text component.", .style = SimpleTextStyle::header3},
-                    Text{.text = "This is a caption text component.", .style = SimpleTextStyle::caption},
-                    Text{.text = "This is a fine print text component.", .style = SimpleTextStyle::fineprint},
+                    SimpleText{.text = "This is a text component."},
+                    SimpleText{.text = "This is another text component.", .style = SimpleTextStyle::strong},
+                    SimpleText{.text = "This is yet another text component.", .style = SimpleTextStyle::emphasized},
+                    SimpleText{.text = "This is a title text component.", .style = SimpleTextStyle::title},
+                    SimpleText{.text = "This is a header1 text component.", .style = SimpleTextStyle::header1},
+                    SimpleText{.text = "This is a header2 text component.", .style = SimpleTextStyle::header2},
+                    SimpleText{.text = "This is a header3 text component.", .style = SimpleTextStyle::header3},
+                    SimpleText{.text = "This is a caption text component.", .style = SimpleTextStyle::caption},
+                    SimpleText{.text = "This is a fine print text component.", .style = SimpleTextStyle::fineprint},
                 }},
-                Text{.text = "Boolean controls"}.shrink(),
+                SimpleText{.text = "Boolean controls"}.shrink(),
                 Column{.children = {
                     Row{.children = {
-                        Text{.text = "Toggle"},
+                        SimpleText{.text = "Toggle"},
                         Toggle{}.bind_two_way(ToggleM{}, context),
                     }},
                     Row{.children = {
-                        Text{.text = "Checkbox"},
+                        SimpleText{.text = "Checkbox"},
                         Checkbox{}.bind_two_way(ToggleM{}, context),
                     }},
                     RadioGroup<int>{
                         .value = 1,
                         .children = {
                             Row{.children = {
-                                Text{.text = "Radio"},
+                                SimpleText{.text = "Radio"},
                                 Radio<int>{.value = 1, .text = "On"},
                                 Radio<int>{.value = 0, .text = "Off"},
                                 Radio<int>{.value = -1, .text = "Maybe"},
@@ -156,11 +156,11 @@ const auto Gallery = Composite<GalleryState>{
                         target.set(value ? 1 : 0);
                     }),
                 }},
-                Text{.text = "Progress"}.shrink(),
+                SimpleText{.text = "Progress"}.shrink(),
                 ProgressBar{}.bind(ProgressM{}),
-                Text{.text = "Slider"}.shrink(),
+                SimpleText{.text = "Slider"}.shrink(),
                 Slider{}.bind_two_way(ProgressM{}, context),
-                Text{.text = "Input"}.shrink(),
+                SimpleText{.text = "Input"}.shrink(),
                 Column{.children = {
                     Input<>{.value = "Text input."},
                     Input<int>{.value = 5, .min = 0, .max = 10},
@@ -172,16 +172,16 @@ const auto Gallery = Composite<GalleryState>{
         Tab{.name = "Console", .child = console},
         Tab{.node_id = "rich-text-tab", .name = "Rich Text", .child = Column{.children = {
             Row{.children = {
-                Text{.text = "RichText"}.shrink(),
+                SimpleText{.text = "RichText"}.shrink(),
                 RichText{.node_id = "rich-text"}.watch(MarkdownM{}, [](RichTextContent& content, const std::string& source) {
                     content.markdown_source = source;
                 }),
             }},
             Row{.children = {
-                Text{.text = "Markdown source"}.shrink(),
+                SimpleText{.text = "Markdown source"}.shrink(),
                 Input<>{.node_id = "rich-text-source", .lines = 10}.bind_two_way(MarkdownM{}, context),
             }},
-            Text{.node_id = "links-clicked"}.watch(LinksClickedM{}, [](Text& target, int count) {
+            SimpleText{.node_id = "links-clicked"}.watch(LinksClickedM{}, [](SimpleText& target, int count) {
                 target.set_text("Links clicked " + std::to_string(count) + " times");
             }).shrink(),
         }}},

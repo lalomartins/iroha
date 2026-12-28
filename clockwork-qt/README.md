@@ -7,4 +7,4 @@ xmake build clockwork-qt-demo
 xmake run clockwork-qt-demo --counter
 ```
 
-Omit `--counter` for the widget gallery. Both presentations use the Iroha-backed Clockwork entity tree.
+Omit `--counter` for the node gallery. Both presentations use the Iroha-backed Clockwork entity tree.

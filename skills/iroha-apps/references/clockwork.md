@@ -1,6 +1,6 @@
 # Clockwork nodes
 
-Import `clockwork.ui` and use `clockwork::ui`. Builders are aggregate recipes. Set `.node_id` and use `find_node(root, id)` to retrieve a realized node's Entity, then `entity.get<WidgetType>()` for its payload. `Component` is an alias for the type-erased `Node`.
+Import `clockwork.ui` and use `clockwork::ui`. Builders are aggregate recipes. Set `.node_id` and use `find_node(root, id)` to retrieve a realized node's Entity, then `entity.get<NodeType>()` for its payload. `Component` is an alias for the type-erased `Node`.
 
 ## Containers and navigation
 
@@ -26,11 +26,11 @@ TabsContainer{.node_id = "panels", .children = {
 
 ## Layout sizing
 
-Guide Row, Column and Table allocation with a `LayoutSizing` Payload: `SizingMode` is `min`, `max`, `dp` or `weight`, with `value` used for `dp` (fixed pixels along the layout axis) and `weight` (share of available space). Fluent helpers on widget recipes create the Payload and return the recipe: `.shrink()` (`min`, natural size, no grow), `.grow()` (`max`, fill available space; the default), `.fixed(100.f)` (`dp`) and `.grow(2.f)` (`weight`).
+Guide Row, Column and Table allocation with a `LayoutSizing` Payload: `SizingMode` is `min`, `max`, `dp` or `weight`, with `value` used for `dp` (fixed pixels along the layout axis) and `weight` (share of available space). Fluent helpers on node recipes create the Payload and return the recipe: `.shrink()` (`min`, natural size, no grow), `.grow()` (`max`, fill available space; the default), `.fixed(100.f)` (`dp`) and `.grow(2.f)` (`weight`).
 
 ```cpp
 Row{.children = {
-    Text{.text = "Name"}.shrink(),
+    SimpleText{.text = "Name"}.shrink(),
     Input<>{}.grow(),
     Button{.text = "Go"}.fixed(80.f),
 }}
@@ -40,13 +40,13 @@ Rows and Columns read sizing from their children; Tables use cell sizing to size
 
 ## Visibility
 
-Every required node recipe accepts optional `.visible` (default `true`). Setting it creates a shared `NodePresentation` payload; an absent payload means the node is visible. Update an existing payload with `entity.set(NodePresentation{.visible = false})` to show or hide the node reactively. On live widget payloads, `.hide()` adds the payload if absent and updates subscribers, while `.show()` updates an existing payload and does nothing when absent; both also chain on recipes. Hidden nodes keep their live children and state.
+Every required node recipe accepts optional `.visible` (default `true`). Setting it creates a shared `NodePresentation` payload; an absent payload means the node is visible. Update an existing payload with `entity.set(NodePresentation{.visible = false})` to show or hide the node reactively. On live node payloads, `.hide()` adds the payload if absent and updates subscribers, while `.show()` updates an existing payload and does nothing when absent; both also chain on recipes. Hidden nodes keep their live children and state.
 
 ## Display and controls
 
 | Node | Builder fields and operations |
 |---|---|
-| `Text` | `.text`, `.style = SimpleTextStyle::title` or another style such as `normal`, `strong`, `header1`, `caption`. `set_text(string)`. |
+| `SimpleText` | `.text`, `.style = SimpleTextStyle::title` or another style such as `normal`, `strong`, `header1`, `caption`. `set_text(string)`. |
 | `RichText` | Markdown display node. Give initial/static content with `RichText{.markdown_source = "..."}`. Content is a separate `RichTextContent` payload with `.markdown_source`; update it with `.watch(selector, [](RichTextContent& content, const std::string& source) { content.markdown_source = source; })` or replace the payload with `RichTextContent{...}`. Tables and common GitHub Markdown formatting render; image syntax becomes alt text for now. Clicking a link emits `LinkClicked` on the node with its target in `url` instead of navigating. |
 | `Button` | `.text`, `.on_click` (`void()`), `.enabled`. `activate()` dispatches activation on a realized button. |
 | `IconButton` | `.icon = Icons::back` or `Icons::forward`, `.label`, `.on_click`, `.enabled`. Also has `activate()`. |
