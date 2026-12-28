@@ -483,6 +483,7 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `require_payload<T>(factory)` | Declare a payload requirement, with an optional construction factory |
 | `define(definition)` | Register a component type and its required payload types |
 | `find_component_definition<C>()` | Retrieve a registered definition, returning a pointer or `nullptr` |
+| `component.call<&C::behavior>(args...)` | Invoke a registered behavior with the component as its first argument. A mismatched contract throws `std::invalid_argument`. |
 | `component_behaviors<C>()` | Retrieve the behavior contract and implementations of type `C` |
 | `entity.add<C>(owned(value), ...)` | Create a component, optionally supplying values for its owned requirements |
 | `entity.component<C>()` | Look up an instance, returning a pointer or `nullptr` |

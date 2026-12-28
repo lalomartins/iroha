@@ -120,7 +120,8 @@ void component_lifetimes() {
     check(!get<Owned>(entity), "Owned payload has shared key");
     expect_throw<std::logic_error>([&] { create_component<First>(entity); });
     expect_throw<std::logic_error>([&] { create_payload<Shared>(entity); });
-    component_behaviors<First>().increment(first);
+    expect_throw<std::invalid_argument>([&] { second.call<&First::increment>(); });
+    first.call<&First::increment>();
     check(shared.text == "initial!", "Behavior did not update shared payload");
     check(get<Owned>(entity, old_id)->value == 43, "Behavior did not update owned payload");
     check(get<Owned>(entity, second.id())->value == 7, "Owned payloads were mixed");
@@ -408,7 +409,7 @@ void general_events() {
 
     std::vector<Event<Hit>> hits;
     listen<Hit>(parent, [&](const Event<Hit>& event) { hits.push_back(event); });
-    component_behaviors<Attacker>().attack(attacker, 5);
+    attacker.call<&Attacker::attack>(5);
     check(hits.size() == 1 && hits[0].emitter == child && hits[0].receiver == parent
         && hits[0].data->amount == 5, "Component could not emit an unrelated event");
     check(!find_component<Observable>(child) && !get<Hit>(child) && !is_payload_registered<Hit>(),
@@ -1161,7 +1162,7 @@ void verify_history() {
         ++changes;
     });
     pop_history(history);
-    check(!inspect_history(history).current() && changes == 0, "Empty history changed");
+    check(!history.component<History>()->call<&History::inspect>().current() && changes == 0, "Empty history changed");
     replace_history(history, {"home"});
     push_history(history, {"details", target});
     check(inspect_history(history).current() == HistoryEntry{"details", target}, "History push lost entry");

@@ -147,6 +147,9 @@ public:
     template <typename T>
     T* shared() const;
 
+    template <auto Member, typename... Args>
+    decltype(auto) call(Args&&... args) const;
+
     [[nodiscard]] Entity world() const;
     void set_world(Entity world) const;
 
@@ -836,6 +839,17 @@ const Contract& component_behaviors() {
         throw std::out_of_range("Component type is not registered");
     }
     return definition->behaviors;
+}
+
+template <auto Member, typename... Args>
+decltype(auto) Component::call(Args&&... args) const {
+    return [&]<typename Contract, typename Signature>(Behavior<Signature> Contract::* behavior) -> decltype(auto) {
+        static_assert(Member != nullptr, "Component::call requires a non-null behavior member");
+        if (type() != typeid(Contract)) {
+            throw std::invalid_argument("Behavior contract does not match Component type");
+        }
+        return (component_behaviors<Contract>().*behavior)(*this, std::forward<Args>(args)...);
+    }(Member);
 }
 
 template <typename Contract, typename... T>
