@@ -1177,6 +1177,45 @@ void verify_history() {
     target.destroy();
 }
 
+void hierarchy_state_events() {
+    const auto child = Entity::create();
+    const auto parent = Entity::create();
+    const auto wrapper = Entity::create();
+    int parents = 0, lists = 0, slots = 0;
+    child.observe<Parent>([&](const StateEvent<Parent>& event) {
+        const auto& link = *event.data->current;
+        check(*child.get<Parent>() == link, "Parent event did not describe committed state");
+        if (link.entity) {
+            check(std::ranges::find(link.entity->children(), child) != link.entity->children().end(),
+                "Parent observer saw an incomplete hierarchy");
+        }
+        ++parents;
+    });
+    parent.observe<Children>([&](const StateEvent<Children>& event) {
+        check(event.data->current->entities == parent.get<Children>()->entities,
+            "Children event did not describe committed state");
+        ++lists;
+    });
+    wrapper.observe<Child>([&](const StateEvent<Child>& event) {
+        check(*event.data->current == *wrapper.get<Child>(), "Child event did not describe committed state");
+        ++slots;
+    });
+    child.set_parent(parent);
+    child.set_parent(parent);
+    check(parents == 1 && lists == 1, "Parenting emitted duplicate or missing events");
+    wrapper.set_child(child, false);
+    check(parents == 2 && lists == 2 && slots == 1, "Reparenting did not notify both containers and the child");
+    child.set_parent(wrapper, true);
+    check(parents == 3 && slots == 1, "Changing propagation did not update just Parent");
+    child.clear_parent();
+    check(parents == 4 && slots == 2, "Detaching did not notify the wrapper and child");
+    child.set_parent(parent);
+    parent.destroy();
+    check(parents == 6 && lists == 3 && !child.get<Parent>()->entity, "Destroying a parent did not notify its surviving child");
+    child.destroy();
+    wrapper.destroy();
+}
+
 }
 
 int main() {
@@ -1204,6 +1243,7 @@ int main() {
         clone_templates();
         handles();
         verify_history();
+        hierarchy_state_events();
         std::cout << "ECPB tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

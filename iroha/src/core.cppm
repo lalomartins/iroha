@@ -220,10 +220,12 @@ template <typename T>
 struct Parent {
     std::optional<Entity> entity;
     bool propagate = true;
+    bool operator==(const Parent&) const = default;
 };
 
 struct Children {
     std::vector<Entity> entities;
+    bool operator==(const Children&) const = default;
 };
 
 // The built-in component types provide the corresponding shared payloads.
@@ -233,6 +235,7 @@ struct WrapperOf {};
 
 struct Child {
     Entity entity = Entity::None;
+    bool operator==(const Child&) const = default;
 };
 
 void set_parent(Entity child, Entity parent, bool propagate = true);
@@ -630,7 +633,7 @@ bool destroy_component(Entity entity, std::type_index type) {
     return true;
 }
 
-void detach_hierarchy(Entity entity);
+std::move_only_function<void()> detach_hierarchy(Entity entity);
 std::optional<Entity> propagated_parent(Entity entity);
 void register_hierarchy();
 
@@ -755,7 +758,7 @@ bool destroy_entity(Entity entity) {
     if (!is_alive(entity)) {
         return false;
     }
-    detail::detach_hierarchy(entity);
+    auto notify_hierarchy = detail::detach_hierarchy(entity);
     std::erase_if(detail::components, [entity](const auto& entry) {
         return entry.first.first == entity;
     });
@@ -769,6 +772,7 @@ bool destroy_entity(Entity entity) {
             table.erase(entry);
         }
     }
+    notify_hierarchy();
     return true;
 }
 

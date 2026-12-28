@@ -258,6 +258,8 @@ If an edit throws, its replacement is discarded. If an observer throws, the repl
 
 ## Parent and children
 
+Observe `Parent` on a child, `Children` on a multi-child parent, or `Child` on a wrapper. `set_parent`, `set_child`, and `clear_parent` update the links before emitting state events for the changed payloads. Reparenting also notifies the previous container. Destroying an entity notifies surviving relatives whose links changed. Repeating an unchanged operation emits no event.
+
 Iroha provides built-in `ChildOf`, `ParentOf` and `WrapperOf` Component types. `ChildOf` requires the shared `Parent` Payload. `ParentOf` stores a sequence of children in `Children`, while `WrapperOf` stores a single nullable Entity in `Child`. An Entity can be a child and also a parent or wrapper. The hierarchy implementation lives in the `iroha:hierarchy` module partition, imported automatically by `import iroha;`.
 
 ```cpp

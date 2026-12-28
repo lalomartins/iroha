@@ -1,6 +1,8 @@
 module;
 
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -14,24 +16,64 @@ import :core;
 
 namespace iroha::detail {
 
-void unlink_parent(Entity child) {
+// Keep hierarchy edits synchronous, then queue immutable snapshots as one batch.
+class HierarchyChanges {
+    using Notification = std::move_only_function<void()>;
+    std::set<std::pair<Entity, std::type_index>> watched;
+    std::vector<std::move_only_function<void(std::vector<Notification>&)>> capture;
+
+public:
+    template <typename T>
+    void watch(Entity entity) {
+        if (!watched.emplace(entity, typeid(T)).second) return;
+        const auto* previous = entity.get<T>();
+        capture.emplace_back([entity, before = previous ? *previous : T{}](auto& notifications) {
+            const auto* current = entity.get<T>();
+            if (!current || before == *current || !is_observed(entity, typeid(PayloadChanged<T>))) return;
+            auto data = std::make_shared<const PayloadChanged<T>>(PayloadChanged<T>{
+                std::make_shared<const T>(before), std::make_shared<const T>(*current)
+            });
+            notifications.emplace_back([entity, data = std::move(data)] {
+                publish(entity, typeid(PayloadChanged<T>), data);
+            });
+        });
+    }
+
+    void notify() {
+        std::vector<Notification> notifications;
+        for (auto& record : capture) record(notifications);
+        if (!notifications.empty()) enqueue_emission([notifications = std::move(notifications)]() mutable {
+            for (auto& notify : notifications) notify();
+        });
+    }
+};
+
+void unlink_parent(Entity child, HierarchyChanges& changes) {
     auto* link = get<Parent>(child);
     if (!link || !link->entity) return;
     auto parent = *link->entity;
+    changes.watch<Parent>(child);
     if (auto* wrapped = get<Child>(parent); wrapped && wrapped->entity == child) {
+        changes.watch<Child>(parent);
         wrapped->entity = Entity::None;
     } else if (auto* children = get<Children>(parent)) {
+        changes.watch<Children>(parent);
         std::erase(children->entities, child);
     }
     link->entity.reset();
 }
 
-void detach_hierarchy(Entity entity) {
-    unlink_parent(entity);
+std::move_only_function<void()> detach_hierarchy(Entity entity) {
+    HierarchyChanges changes;
+    unlink_parent(entity, changes);
     for (auto child : children_of(entity)) {
         auto* link = get<Parent>(child);
-        if (link && link->entity == entity) link->entity.reset();
+        if (link && link->entity == entity) {
+            changes.watch<Parent>(child);
+            link->entity.reset();
+        }
     }
+    return [changes = std::move(changes)]() mutable { changes.notify(); };
 }
 
 std::optional<Entity> propagated_parent(Entity entity) {
@@ -109,36 +151,47 @@ void set_parent(Entity child, Entity parent, bool propagate) {
     }
     if (!parent.component<ParentOf>()) parent.add<ParentOf>();
     auto& link = detail::ensure_parent_link(child);
+    detail::HierarchyChanges changes;
+    changes.watch<Parent>(child);
     if (link.entity != parent) {
+        changes.watch<Children>(parent);
         parent.get<Children>()->entities.push_back(child);
-        detail::unlink_parent(child);
+        detail::unlink_parent(child, changes);
         link.entity = parent;
     }
     link.propagate = propagate;
+    changes.notify();
 }
 
 void set_child(Entity wrapper, Entity child, bool propagate) {
     if (!wrapper.is_alive()) throw std::invalid_argument("Entity is not alive");
     if (child) detail::validate_parent(child, wrapper);
+    detail::HierarchyChanges changes;
+    changes.watch<Child>(wrapper);
     if (!wrapper.component<WrapperOf>()) wrapper.add<WrapperOf>();
     auto& wrapped = *wrapper.get<Child>();
     if (!child) {
-        if (wrapped.entity) detail::unlink_parent(wrapped.entity);
+        if (wrapped.entity) detail::unlink_parent(wrapped.entity, changes);
+        changes.notify();
         return;
     }
     auto& link = detail::ensure_parent_link(child);
+    changes.watch<Parent>(child);
     if (wrapped.entity != child) {
-        detail::unlink_parent(child);
-        if (wrapped.entity) detail::unlink_parent(wrapped.entity);
+        detail::unlink_parent(child, changes);
+        if (wrapped.entity) detail::unlink_parent(wrapped.entity, changes);
         wrapped.entity = child;
         link.entity = wrapper;
     }
     link.propagate = propagate;
+    changes.notify();
 }
 
 void clear_parent(Entity child) {
     if (!child.is_alive()) throw std::invalid_argument("Entity is not alive");
-    detail::unlink_parent(child);
+    detail::HierarchyChanges changes;
+    detail::unlink_parent(child, changes);
+    changes.notify();
 }
 
 bool destroy_tree(Entity root) {
