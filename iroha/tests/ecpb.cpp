@@ -304,6 +304,52 @@ struct Initialized {};
 struct BadInitializer {};
 struct Seeded {};
 struct SeededFailure {};
+struct OwnedCounterA {};
+struct OwnedCounterB {};
+
+void observe_owned_payloads() {
+    define(ComponentDefinition<OwnedCounterA>{.owned = {require_payload<int>()}});
+    define(ComponentDefinition<OwnedCounterB>{.owned = {require_payload<int>()}});
+    const auto entity = Entity::create();
+    const auto parent = Entity::create();
+    entity.set_parent(parent);
+    entity.add(20);
+    const auto first = entity.add<OwnedCounterA>();
+    const auto second = entity.add<OwnedCounterB>();
+    int first_changes = 0, second_changes = 0, shared_changes = 0, bubbled = 0;
+    std::shared_ptr<const PayloadChanged<int>> snapshot;
+    const auto first_observer = first.observe<int>([&](const StateEvent<int>& event) {
+        snapshot = event.data;
+        ++first_changes;
+    });
+    second.observe<int>([&](const StateEvent<int>&) { ++second_changes; });
+    entity.observe<int>([&](const StateEvent<int>&) { ++shared_changes; });
+    parent.observe<int>([&](const StateEvent<int>&) { ++bubbled; });
+    first.update<int>([](int& value) { ++value; });
+    first.update<int>([](int&) {});
+    second.update<int>([](int& value) { value = 9; });
+    check(first_changes == 1 && second_changes == 1 && shared_changes == 0 && bubbled == 0,
+        "Owned observation crossed payload keys or reported a no-op");
+    check(*snapshot->previous == 0 && *snapshot->current == 1 && *entity.get<int>() == 20,
+        "Owned update lost snapshots or replaced shared data");
+    entity.update<int>([](int& value) { ++value; });
+    check(shared_changes == 1 && bubbled == 1 && first_changes == 1 && second_changes == 1,
+        "Shared observation reached owned observers");
+
+    bool ran_stale_edit = false;
+    entity.listen<bool>([&](const Event<bool>&) {
+        first.update<int>([&](int&) { ran_stale_edit = true; });
+        entity.remove<OwnedCounterA>();
+        entity.add<OwnedCounterA>().update<int>([](int& value) { value = 3; });
+    });
+    entity.emit(true);
+    check(!ran_stale_edit && !entity.unobserve(first_observer) && first_changes == 1
+        && *entity.component<OwnedCounterA>()->get<int>() == 3 && *snapshot->current == 1,
+        "Owned observation or queued edit outlived its component instance");
+    expect_throw<std::invalid_argument>([&] { first.update<int>([](int&) {}); });
+    entity.destroy();
+    parent.destroy();
+}
 
 void seeded_owned_payloads() {
     using MoveOnly = std::unique_ptr<int>;
@@ -1227,6 +1273,7 @@ int main() {
         payload_requirements();
         component_initializers();
         seeded_owned_payloads();
+        observe_owned_payloads();
         observable_hierarchy();
         observable_component();
         general_events();

@@ -150,6 +150,13 @@ public:
     template <auto Member, typename... Args>
     decltype(auto) call(Args&&... args) const;
 
+    template <typename T>
+    ObserverId observe(Behavior<void(const StateEvent<T>&)> observer) const;
+
+    template <typename T, typename Edit>
+        requires std::copy_constructible<T> && std::invocable<Edit&, T&>
+    void update(Edit edit) const;
+
     [[nodiscard]] Entity world() const;
     void set_world(Entity world) const;
 
@@ -282,6 +289,7 @@ struct Observers {
         ObserverId id;
         std::type_index type;
         Handler handler;
+        std::optional<ComponentId> component_id;
     };
     std::vector<std::shared_ptr<Entry>> entries;
     ObserverId next_id = 1;
@@ -548,6 +556,12 @@ const void* find_component_definition(std::type_index type) {
     return entry == definitions.end() ? nullptr : entry->second.definition.get();
 }
 
+void erase_owned_observers(Entity entity, ComponentId id) {
+    if (auto* observers = static_cast<Observers*>(get_payload(entity, typeid(Observers), std::nullopt))) {
+        std::erase_if(observers->entries, [id](const auto& entry) { return entry->component_id == id; });
+    }
+}
+
 const Component& create_component(Entity entity, std::type_index type,
     std::vector<std::pair<std::type_index, std::shared_ptr<void>>> supplied = {}) {
     require_alive(entity);
@@ -607,6 +621,7 @@ const Component& create_component(Entity entity, std::type_index type,
         return components.at({entity, type});
     } catch (...) {
         if (inserted) {
+            if (id) erase_owned_observers(entity, *id);
             components.erase({entity, type});
         }
         for (auto& [table, key] : created) {
@@ -630,6 +645,7 @@ bool destroy_component(Entity entity, std::type_index type) {
         return false;
     }
     if (auto id = entry->second.id()) {
+        erase_owned_observers(entity, *id);
         erase_payloads(entity, id);
     }
     components.erase(entry);
@@ -683,14 +699,14 @@ Observers* active_observers(Entity entity) {
     return static_cast<Observers*>(get_payload(entity, typeid(Observers), std::nullopt));
 }
 
-bool is_observed(Entity emitter, std::type_index type) {
+bool is_observed(Entity emitter, std::type_index type, std::optional<ComponentId> id = {}) {
     std::set<Entity> visited;
     for (auto receiver = std::optional<Entity>{emitter};
          receiver && handles.alive(*receiver) && visited.insert(*receiver).second;
-         receiver = propagated_parent(*receiver)) {
+         receiver = id ? std::nullopt : propagated_parent(*receiver)) {
         auto* observers = active_observers(*receiver);
-        if (observers && std::ranges::any_of(observers->entries, [type](const auto& entry) {
-            return entry->type == type;
+        if (observers && std::ranges::any_of(observers->entries, [type, id](const auto& entry) {
+            return entry->type == type && entry->component_id == id;
         })) {
             return true;
         }
@@ -698,7 +714,8 @@ bool is_observed(Entity emitter, std::type_index type) {
     return false;
 }
 
-void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> data) {
+void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> data,
+    std::optional<ComponentId> id = {}) {
     std::set<Entity> visited;
     auto stopped = std::make_shared<bool>(false);
     for (Entity receiver = emitter; handles.alive(receiver) && visited.insert(receiver).second;) {
@@ -709,12 +726,12 @@ void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> d
                 if (!handles.alive(receiver)) {
                     break;
                 }
-                if (entry->type == type) {
+                if (entry->type == type && entry->component_id == id) {
                     entry->handler(emitter, receiver, data, stopped);
                 }
             }
         }
-        if (*stopped) break;
+        if (id || *stopped) break;
         auto parent = propagated_parent(receiver);
         if (!parent) {
             break;
@@ -723,13 +740,15 @@ void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> d
     }
 }
 
-void replace_payload(Entity entity, std::type_index type, std::shared_ptr<void> replacement) {
+void replace_payload(Entity entity, std::type_index type, std::shared_ptr<void> replacement,
+    std::optional<ComponentId> id = {}) {
     require_alive(entity);
-    auto& entry = payloads.at(type).at({entity, std::nullopt});
+    auto& entry = payloads.at(type).at({entity, id});
     entry = std::move(replacement);
 }
 
-ObserverId add_observer(Entity entity, std::type_index type, Observers::Handler handler) {
+ObserverId add_observer(Entity entity, std::type_index type, Observers::Handler handler,
+    std::optional<ComponentId> component_id = {}) {
     require_alive(entity);
     if (!find_component(entity, typeid(Observable))) {
         create_component(entity, typeid(Observable));
@@ -740,7 +759,7 @@ ObserverId add_observer(Entity entity, std::type_index type, Observers::Handler 
     }
     auto id = observers->next_id++;
     observers->entries.push_back(std::make_shared<Observers::Entry>(Observers::Entry{
-        id, type, std::move(handler)
+        id, type, std::move(handler), component_id
     }));
     return id;
 }
@@ -1002,6 +1021,20 @@ ObserverId observe(Entity entity, Behavior<void(const StateEvent<T>&)> observer)
     return listen<PayloadChanged<T>>(entity, std::move(observer));
 }
 
+template <typename T>
+ObserverId Component::observe(Behavior<void(const StateEvent<T>&)> observer) const {
+    if (!get<T>()) throw std::invalid_argument("Component has no owned Payload of this type");
+    if (!observer) throw std::invalid_argument("Observer needs a Behavior");
+    return detail::add_observer(entity(), typeid(PayloadChanged<T>),
+        [component_id = id(), observer = std::move(observer)](Entity emitter, Entity receiver,
+            const std::shared_ptr<const void>& data, const std::shared_ptr<bool>& stopped) {
+            if (iroha::get<T>(emitter, component_id)) {
+                observer(StateEvent<T>{emitter, receiver,
+                    std::static_pointer_cast<const PayloadChanged<T>>(data), stopped});
+            }
+        }, id());
+}
+
 bool unobserve(Entity entity, ObserverId id) {
     auto* observers = get<Observers>(entity);
     return observers && std::erase_if(observers->entries, [id](const auto& entry) {
@@ -1014,39 +1047,51 @@ bool unobserve(Entity entity, ObserverId id) {
 namespace iroha::detail {
 
 template <typename T>
-const T& current_payload(Entity entity) {
-    auto* current = iroha::get<T>(entity);
+const T& current_payload(Entity entity, std::optional<ComponentId> id = {}) {
+    auto* current = iroha::get<T>(entity, id);
     if (!current) {
-        throw std::invalid_argument("Entity has no shared Payload of this type");
+        throw std::invalid_argument("No Payload of this type at the requested key");
     }
     return *current;
 }
 
 template <typename T>
-void commit(Entity entity, const T& previous, std::shared_ptr<T> next) {
+void commit(Entity entity, const T& previous, std::shared_ptr<T> next, std::optional<ComponentId> id = {}) {
     auto previous_snapshot = std::shared_ptr<const T>(new const T(previous));
     auto current_snapshot = std::shared_ptr<const T>(new const T(*next));
     auto change = std::make_shared<const PayloadChanged<T>>(PayloadChanged<T>{
         std::move(previous_snapshot), std::move(current_snapshot)
     });
-    replace_payload(entity, typeid(T), std::move(next));
-    publish(entity, typeid(PayloadChanged<T>), std::move(change));
+    replace_payload(entity, typeid(T), std::move(next), id);
+    publish(entity, typeid(PayloadChanged<T>), std::move(change), id);
 }
 
 template <typename T>
-void set_payload(Entity entity, std::shared_ptr<T> next) {
-    const auto& previous = current_payload<T>(entity);
+void set_payload(Entity entity, std::shared_ptr<T> next, std::optional<ComponentId> id = {}) {
+    const auto& previous = current_payload<T>(entity, id);
     const auto& candidate = *next;
     if constexpr (requires { { previous == candidate } -> std::convertible_to<bool>; }) {
         if (previous == candidate) {
             return;
         }
     }
-    if (is_observed(entity, typeid(PayloadChanged<T>))) {
-        commit(entity, previous, std::move(next));
+    if (is_observed(entity, typeid(PayloadChanged<T>), id)) {
+        commit(entity, previous, std::move(next), id);
     } else {
-        replace_payload(entity, typeid(T), std::move(next));
+        replace_payload(entity, typeid(T), std::move(next), id);
     }
+}
+
+template <typename T, typename Edit>
+void update_payload(Entity entity, std::optional<ComponentId> id, Edit edit) {
+    current_payload<T>(entity, id);
+    enqueue_emission([entity, id, edit = std::move(edit)]() mutable {
+        if (!is_alive(entity) || (id && !iroha::get<T>(entity, id))) return;
+        auto next = std::shared_ptr<T>(new T(current_payload<T>(entity, id)));
+        std::invoke(edit, *next);
+        if (id && !iroha::get<T>(entity, id)) return;
+        set_payload(entity, std::move(next), id);
+    });
 }
 
 }
@@ -1093,13 +1138,14 @@ void set(Entity entity, const T& payload) {
 template <typename T, typename Edit>
     requires std::copy_constructible<T> && std::invocable<Edit&, T&>
 void update(Entity entity, Edit edit) {
-    detail::current_payload<T>(entity);
-    detail::enqueue_emission([entity, edit = std::move(edit)]() mutable {
-        if (!is_alive(entity)) return;
-        auto next = std::shared_ptr<T>(new T(detail::current_payload<T>(entity)));
-        std::invoke(edit, *next);
-        detail::set_payload(entity, std::move(next));
-    });
+    detail::update_payload<T>(entity, {}, std::move(edit));
+}
+
+template <typename T, typename Edit>
+    requires std::copy_constructible<T> && std::invocable<Edit&, T&>
+void Component::update(Edit edit) const {
+    if (!id()) throw std::invalid_argument("Component has no owned Payloads");
+    detail::update_payload<T>(entity(), id(), std::move(edit));
 }
 
 }

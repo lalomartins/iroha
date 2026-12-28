@@ -203,6 +203,8 @@ entity.destroy();
 
 ## Observables and partial updates
 
+Use `component.observe<T>(handler)` and `component.update<T>(edit)` for a component's owned payload. The update uses the same copy-and-compare semantics as `entity.update<T>()`. Owned notifications are local to that component's payload and carry immutable previous and current snapshots. Remove a subscription early with `component.entity().unobserve(id)`. Removing the component expires its subscriptions and discards pending edits for that instance.
+
 The built-in `Observable` Component requires the `Observers` shared payload. You can create it explicitly with `entity.add<Observable>()`, or let `observe()` create it automatically. An observation belongs to the receiving entity, so it can also observe events propagated from descendants that have the relevant data.
 
 Destroying the Observable Component deactivates delivery on that entity. Its shared observer registry survives, following the usual shared payload lifetime rules. Recreating the Component reactivates the existing registrations; `unobserve()` can remove registrations while the Component is absent.
