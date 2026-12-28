@@ -428,6 +428,16 @@ An alarm in the past is rejected. A deadline equal to now can run during the cur
 
 ## Constructing more complex payloads
 
+When a factory already has values for a component's owned payloads, pass them to component creation:
+
+```cpp
+entity.add<Inventory>(owned(std::move(contents)), owned(Capacity{20}));
+```
+
+Declare both types in `Inventory`'s `.owned` requirements. Iroha matches arguments by type in any order and uses the declared constructors for omitted requirements. Supplying a duplicate type or a type outside `.owned` raises `std::invalid_argument`. Move-only values are supported. The initializer sees all payloads through `self.get<T>()`.
+
+If the initializer throws, Iroha removes the component and the payloads created for that attempt. Existing shared payloads survive. Values moved into `owned(...)` are consumed even if creation fails.
+
 `require_payload<T>()` default-constructs `T` when a component requires a missing payload. For types needing specific constructor arguments, supply a factory that returns a `std::unique_ptr<T>`.
 
 ```cpp
@@ -472,7 +482,7 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `define(definition)` | Register a component type and its required payload types |
 | `find_component_definition<C>()` | Retrieve a registered definition, returning a pointer or `nullptr` |
 | `component_behaviors<C>()` | Retrieve the behavior contract and implementations of type `C` |
-| `entity.add<C>()` | Create the component and its required payloads |
+| `entity.add<C>(owned(value), ...)` | Create a component, optionally supplying values for its owned requirements |
 | `entity.component<C>()` | Look up an instance, returning a pointer or `nullptr` |
 | `entity.remove<C>()` | Destroy the component and its owned payloads |
 | `child.set_parent(parent, propagate)` | Set or change the parent relationship; propagation defaults to true |

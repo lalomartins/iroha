@@ -301,6 +301,49 @@ void handles() {
 
 struct Initialized {};
 struct BadInitializer {};
+struct Seeded {};
+struct SeededFailure {};
+
+void seeded_owned_payloads() {
+    using MoveOnly = std::unique_ptr<int>;
+    define(ComponentDefinition<Seeded>{
+        .shared = {require_payload<Shared>()},
+        .owned = {require_payload<int>(), require_payload<MoveOnly>()},
+        .initializer = [](const Component& self) {
+            if (*self.get<MoveOnly>()) check(**self.get<MoveOnly>() == 42, "Initializer missed move-only seed");
+            ++*self.get<int>();
+        }
+    });
+    define(ComponentDefinition<SeededFailure>{
+        .shared = {require_payload<Shared>(), require_payload<NewShared>()},
+        .owned = {require_payload<std::shared_ptr<int>>()},
+        .initializer = [](const Component& self) {
+            check(**self.get<std::shared_ptr<int>>() == 7, "Initializer missed rollback seed");
+            throw std::domain_error("initializer failed");
+        }
+    });
+    const auto entity = Entity::create();
+    expect_throw<std::invalid_argument>([&] { entity.add<Seeded>(owned(1), owned(2)); });
+    expect_throw<std::invalid_argument>([&] { entity.add<Seeded>(owned(Shared{})); });
+    check(!entity.component<Seeded>() && !entity.get<Shared>(), "Invalid seeds created data");
+    auto value = std::make_unique<int>(42);
+    const auto* original = value.get();
+    const auto& first = entity.add<Seeded>(owned(std::move(value)), owned(4));
+    check(!value && first.get<MoveOnly>()->get() == original && *first.get<int>() == 5,
+        "Seeds were not matched by type or available to the initializer");
+    check(!entity.get<int>() && !entity.get<MoveOnly>(), "Owned seeds leaked into shared storage");
+    entity.remove<Seeded>();
+    const auto& second = entity.add<Seeded>(owned(9));
+    check(*second.get<int>() == 10 && !*second.get<MoveOnly>(), "Omitted requirement was not constructed");
+
+    auto tracked = std::make_shared<int>(7);
+    std::weak_ptr<int> lifetime = tracked;
+    const auto* shared = entity.get<Shared>();
+    expect_throw<std::domain_error>([&] { entity.add<SeededFailure>(owned(std::move(tracked))); });
+    check(lifetime.expired() && !entity.component<SeededFailure>() && !entity.get<NewShared>()
+        && entity.get<Shared>() == shared, "Rollback leaked seeded data or changed shared data");
+    entity.destroy();
+}
 
 void component_initializers() {
     define(ComponentDefinition<Initialized>{
@@ -1143,6 +1186,7 @@ int main() {
         failed_creation();
         payload_requirements();
         component_initializers();
+        seeded_owned_payloads();
         observable_hierarchy();
         observable_component();
         general_events();

@@ -31,6 +31,7 @@ export module iroha:core;
 export namespace iroha {
 
 class Component;
+template <typename T> struct OwnedPayload;
 template <typename Signature> class Behavior;
 template <typename T> struct Event;
 template <typename T> struct PayloadChanged;
@@ -60,8 +61,8 @@ public:
     template <typename T>
     T* get() const;
 
-    template <typename C>
-    const Component& add() const;
+    template <typename C, typename... T>
+    const Component& add(OwnedPayload<T>... payloads) const;
 
     template <typename C>
     const Component* component() const;
@@ -204,6 +205,17 @@ struct ComponentDefinition {
     std::vector<RequiredPayload> owned;
     Behavior<void(const Component&)> initializer;
 };
+
+template <typename T>
+struct OwnedPayload {
+    std::unique_ptr<T> value;
+};
+
+template <typename T>
+[[nodiscard]] OwnedPayload<std::remove_cvref_t<T>> owned(T&& value) {
+    using Payload = std::remove_cvref_t<T>;
+    return {std::make_unique<Payload>(std::forward<T>(value))};
+}
 
 struct Parent {
     std::optional<Entity> entity;
@@ -530,12 +542,22 @@ const void* find_component_definition(std::type_index type) {
     return entry == definitions.end() ? nullptr : entry->second.definition.get();
 }
 
-const Component& create_component(Entity entity, std::type_index type) {
+const Component& create_component(Entity entity, std::type_index type,
+    std::vector<std::pair<std::type_index, std::shared_ptr<void>>> supplied = {}) {
     require_alive(entity);
     if (components.contains({entity, type})) {
         throw std::logic_error("Entity already has this Component");
     }
     const auto& definition = definitions.at(type);
+    std::set<std::type_index> supplied_types;
+    for (const auto& [payload_type, value] : supplied) {
+        if (!value || !supplied_types.insert(payload_type).second
+            || std::ranges::none_of(*definition.owned, [payload_type](const RequiredPayload& requirement) {
+                return requirement.type() == payload_type;
+            })) {
+            throw std::invalid_argument("Supplied payload must match a distinct owned requirement");
+        }
+    }
     std::optional<ComponentId> id;
     if (!definition.owned->empty()) {
         id = allocate_id(next_component_id, "Component IDs exhausted");
@@ -552,7 +574,10 @@ const Component& create_component(Entity entity, std::type_index type) {
             if (table.contains(key)) {
                 continue;
             }
-            auto value = requirement.construct();
+            auto seed = component_id ? std::ranges::find_if(supplied, [&](const auto& entry) {
+                return entry.first == requirement.type();
+            }) : supplied.end();
+            auto value = seed == supplied.end() ? requirement.construct() : std::move(seed->second);
             if (!value) {
                 throw std::runtime_error("Payload constructor returned null");
             }
@@ -809,9 +834,10 @@ const Contract& component_behaviors() {
     return definition->behaviors;
 }
 
-template <typename Contract>
-const Component& create_component(Entity entity) {
-    return detail::create_component(entity, typeid(Contract));
+template <typename Contract, typename... T>
+const Component& create_component(Entity entity, OwnedPayload<T>... payloads) {
+    return detail::create_component(entity, typeid(Contract),
+        {{typeid(T), std::shared_ptr<void>{std::move(payloads.value)}}...});
 }
 
 template <typename Contract>
@@ -1130,9 +1156,9 @@ T* Entity::get() const {
     return iroha::get<T>(*this);
 }
 
-template <typename C>
-const Component& Entity::add() const {
-    return iroha::create_component<C>(*this);
+template <typename C, typename... T>
+const Component& Entity::add(OwnedPayload<T>... payloads) const {
+    return iroha::create_component<C>(*this, std::move(payloads)...);
 }
 
 template <typename C>
