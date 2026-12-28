@@ -186,9 +186,16 @@ struct Realization {
     std::function<void()> refresh = [] {};
 };
 
-Realization render(const Component& component, const RadioGroupView& group = {}, int fallback_depth = 0);
+QString display(const iroha::Text& text, const iroha::LocaleConfig& locale) {
+    auto result = iroha::resolve_text(text, locale);
+    for (const auto& diagnostic : result.diagnostics) qWarning("%s", diagnostic.c_str());
+    return QString::fromStdString(result.value);
+}
 
-Realization render_icon_button(iroha::Entity entity) {
+Realization render(const Component& component, const iroha::LocaleConfig& locale,
+    const RadioGroupView& group = {}, int fallback_depth = 0);
+
+Realization render_icon_button(iroha::Entity entity, const iroha::LocaleConfig& locale) {
     auto view = std::make_unique<QToolButton>();
     auto callback = std::make_shared<std::function<void()>>();
     QObject::connect(view.get(), &QToolButton::clicked, view.get(), [callback] {
@@ -197,13 +204,13 @@ Realization render_icon_button(iroha::Entity entity) {
             invoke();
         }
     });
-    auto refresh = [view = view.get(), entity, callback] {
+    auto refresh = [view = view.get(), entity, callback, locale] {
         const auto& button = *iroha::get<IconButton>(entity);
         QStyleOption option;
         option.initFrom(view);
         const auto pixmap = button.icon == Icons::back ? QStyle::SP_ArrowBack : QStyle::SP_ArrowForward;
         view->setIcon(view->style()->standardIcon(pixmap, &option, view));
-        const auto label = QString::fromStdString(button.label);
+        const auto label = display(button.label, locale);
         view->setAccessibleName(label);
         view->setToolTip(label);
         view->setEnabled(button.enabled);
@@ -279,7 +286,7 @@ void apply_layout_sizing(QBoxLayout& layout, bool horizontal, int index, Sizable
 }
 
 Realization render_box(std::span<const iroha::Entity> children,
-                    QBoxLayout::Direction direction, const RadioGroupView& group) {
+                    QBoxLayout::Direction direction, const RadioGroupView& group, const iroha::LocaleConfig& locale) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QBoxLayout(direction, container.get());
     layout->setContentsMargins(0, 0, 0, 0);
@@ -287,7 +294,7 @@ Realization render_box(std::span<const iroha::Entity> children,
     std::vector<SizableChild> entries;
     entries.reserve(children.size());
     for (const auto& child : children) {
-        auto rendered = render(Node::from_entity(child), group);
+        auto rendered = render(Node::from_entity(child), locale, group);
         auto* view = rendered.view.release();
         layout->addWidget(view, layout_stretch(iroha::get<LayoutSizing>(child)));
         entries.push_back(SizableChild{child, view, std::move(rendered.refresh)});
@@ -301,13 +308,13 @@ Realization render_box(std::span<const iroha::Entity> children,
     }};
 }
 
-Realization render_stack(iroha::Entity entity, const RadioGroupView& group) {
+Realization render_stack(iroha::Entity entity, const RadioGroupView& group, const iroha::LocaleConfig& locale) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QStackedLayout(container.get());
     layout->setStackingMode(QStackedLayout::StackAll);
     std::vector<std::function<void()>> refresh;
     for (auto child : entity.children()) {
-        auto rendered = render(Node::from_entity(child), group);
+        auto rendered = render(Node::from_entity(child), locale, group);
         // Give each layer a surface so overlapping text stays legible.
         rendered.view->setAutoFillBackground(true);
         layout->addWidget(rendered.view.release());
@@ -346,7 +353,7 @@ Realization with_node_presentation(iroha::Entity entity, Realization rendered) {
     return {std::move(rendered.view), std::move(refresh)};
 }
 
-Realization render_table(iroha::Entity entity, const Table& table, const RadioGroupView& group) {
+Realization render_table(iroha::Entity entity, const Table& table, const RadioGroupView& group, const iroha::LocaleConfig& locale) {
     const auto columns = table.headers.size();
     const auto children = entity.children();
     if (columns == 0 ? !children.empty() : children.size() % columns != 0) {
@@ -356,7 +363,7 @@ Realization render_table(iroha::Entity entity, const Table& table, const RadioGr
     view->setColumnCount(static_cast<int>(columns));
     view->setRowCount(columns ? static_cast<int>(children.size() / columns) : 0);
     QStringList headers;
-    for (const auto& header : table.headers) headers.append(QString::fromStdString(header));
+    for (const auto& header : table.headers) headers.append(display(header, locale));
     view->setHorizontalHeaderLabels(headers);
     view->verticalHeader()->hide();
     view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
@@ -373,7 +380,7 @@ Realization render_table(iroha::Entity entity, const Table& table, const RadioGr
             explicit_sizing = true;
             if (!column_sizing[column]) column_sizing[column] = *sizing;
         }
-        auto cell = render(Node::from_entity(children[index]), group);
+        auto cell = render(Node::from_entity(children[index]), locale, group);
         auto width = cell.view->sizeHint().width();
         if (auto* label = qobject_cast<QLabel*>(cell.view.get())) {
             width = std::max(width, std::min(420, label->fontMetrics().horizontalAdvance(label->text()) + 12));
@@ -417,8 +424,8 @@ Realization render_table(iroha::Entity entity, const Table& table, const RadioGr
     }};
 }
 
-void update_text(QLabel& label, const SimpleText& text, QFont font) {
-    label.setText(QString::fromStdString(text.text));
+void update_text(QLabel& label, const SimpleText& text, QFont font, const iroha::LocaleConfig& locale) {
+    label.setText(display(text.text, locale));
 
     double scale = 1;
     switch (text.style) {
@@ -443,7 +450,7 @@ void update_text(QLabel& label, const SimpleText& text, QFont font) {
 
 }
 
-Realization render_wrapper(iroha::Entity entity, const RadioGroupView& group, bool hide_empty) {
+Realization render_wrapper(iroha::Entity entity, const RadioGroupView& group, bool hide_empty, const iroha::LocaleConfig& locale) {
     auto container = std::make_unique<QWidget>();
     auto* layout = new QVBoxLayout(container.get());
     layout->setContentsMargins(0, 0, 0, 0);
@@ -452,7 +459,7 @@ Realization render_wrapper(iroha::Entity entity, const RadioGroupView& group, bo
         container->hide();
     }
 
-    auto refresh = [layout, entity, group, hide_empty, mounted = iroha::Entity{},
+    auto refresh = [layout, entity, group, hide_empty, locale, mounted = iroha::Entity{},
                     child_refresh = std::function<void()>{}]() mutable {
         auto children = entity.children();
         auto child_entity = children.empty() ? iroha::Entity{} : children.front();
@@ -465,7 +472,7 @@ Realization render_wrapper(iroha::Entity entity, const RadioGroupView& group, bo
 
         Realization next;
         if (child_entity) {
-            next = render(Node::from_entity(child_entity), group);
+            next = render(Node::from_entity(child_entity), locale, group);
         }
         child_refresh = {};
         if (auto* previous = layout->itemAt(0)) {
@@ -494,8 +501,8 @@ QString css_color(std::uint32_t argb) {
         .arg(color.red()).arg(color.green()).arg(color.blue()).arg(color.alpha());
 }
 
-Realization render_decorated_box(iroha::Entity entity, const RadioGroupView& group) {
-    auto rendered = render_wrapper(entity, group, false);
+Realization render_decorated_box(iroha::Entity entity, const RadioGroupView& group, const iroha::LocaleConfig& locale) {
+    auto rendered = render_wrapper(entity, group, false, locale);
     auto* view = rendered.view.get();
     view->setObjectName(QStringLiteral("clockwork_box_%1").arg(entity.value()));
     view->setAttribute(Qt::WA_StyledBackground);
@@ -518,7 +525,7 @@ Realization render_decorated_box(iroha::Entity entity, const RadioGroupView& gro
     return {std::move(rendered.view), std::move(refresh)};
 }
 
-Realization render_tabs(iroha::Entity entity, const RadioGroupView& group) {
+Realization render_tabs(iroha::Entity entity, const RadioGroupView& group, const iroha::LocaleConfig& locale) {
     auto view = std::make_unique<QTabWidget>();
     struct Page {
         iroha::Entity tab;
@@ -528,11 +535,11 @@ Realization render_tabs(iroha::Entity entity, const RadioGroupView& group) {
     };
     std::vector<Page> pages;
     for (auto tab : entity.children()) {
-        auto page = render(Node::from_entity(tab), group);
+        auto page = render(Node::from_entity(tab), locale, group);
         view->addTab(page.view.release(), QString{});
         pages.push_back({tab, std::move(page.refresh)});
     }
-    auto refresh = [entity, view = view.get(), pages = std::move(pages)]() mutable {
+    auto refresh = [entity, locale, view = view.get(), pages = std::move(pages)]() mutable {
         const auto* tabs = entity.get<TabsContainer>();
         if (!tabs) return;
         const QSignalBlocker blocker(view);
@@ -540,7 +547,7 @@ Realization render_tabs(iroha::Entity entity, const RadioGroupView& group) {
             auto& page = pages[i];
             const auto index = static_cast<int>(i);
             const auto* name = page.tab.get<Name>();
-            const auto label = name ? QString::fromStdString(name->value) : QString{};
+            const auto label = name ? display(name->value, locale) : QString{};
             auto title = tab_title_entity(page.tab);
             if (title != page.title) {
                 if (auto* previous = view->tabBar()->tabButton(index, QTabBar::LeftSide)) {
@@ -551,7 +558,7 @@ Realization render_tabs(iroha::Entity entity, const RadioGroupView& group) {
                 page.refresh_title = {};
                 if (title) {
                     try {
-                        auto header = render(Node::from_entity(title));
+                        auto header = render(Node::from_entity(title), locale);
                         // The title is the native tab's label and clicks select the tab.
                         header.view->setAttribute(Qt::WA_TransparentForMouseEvents);
                         view->tabBar()->setTabButton(index, QTabBar::LeftSide, header.view.release());
@@ -579,14 +586,16 @@ Realization render_tabs(iroha::Entity entity, const RadioGroupView& group) {
 }
 
 template <typename NativeView, typename Control>
-Realization render_boolean(iroha::Entity entity) {
+Realization render_boolean(iroha::Entity entity, const iroha::LocaleConfig& locale) {
     auto view = std::make_unique<NativeView>();
     view->setCheckable(true);
-    auto refresh = [button = view.get(), entity] {
+    auto refresh = [button = view.get(), entity, locale] {
         const auto& control = *iroha::get<Control>(entity);
         button->setChecked(control.value);
         if constexpr (std::same_as<NativeView, QPushButton>) {
-            button->setText(control.value ? QStringLiteral("On") : QStringLiteral("Off"));
+            button->setText(control.value
+                ? display(iroha::Text::catalog("clockwork.toggle.on").fallback("On"), locale)
+                : display(iroha::Text::catalog("clockwork.toggle.off").fallback("Off"), locale));
         }
     };
     QObject::connect(view.get(), &QAbstractButton::clicked, view.get(),
@@ -768,13 +777,13 @@ void connect_link_clicks(QTextBrowser& browser, iroha::Entity entity) {
     });
 }
 
-void append_console_entry(QTextBrowser& browser, const ConsoleEntry& entry, bool first) {
+void append_console_entry(QTextBrowser& browser, const ConsoleEntry& entry, bool first, const iroha::LocaleConfig& locale) {
     QTextCursor cursor(browser.document());
     cursor.movePosition(QTextCursor::End);
     if (!first) cursor.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
     if (entry.style == ConsoleStyle::markdown) {
         QTextDocument markdown;
-        markdown.setMarkdown(QString::fromStdString(entry.text),
+        markdown.setMarkdown(display(entry.text, locale),
             QTextDocument::MarkdownFeatures{QTextDocument::MarkdownDialectGitHub, QTextDocument::MarkdownNoHTML});
         cursor.insertFragment(QTextDocumentFragment(&markdown));
         return;
@@ -793,10 +802,10 @@ void append_console_entry(QTextBrowser& browser, const ConsoleEntry& entry, bool
         case ConsoleStyle::note: format.setForeground(browser.palette().color(QPalette::PlaceholderText)); break;
         default: break;
     }
-    cursor.insertText(QString::fromStdString(entry.text), format);
+    cursor.insertText(display(entry.text, locale), format);
 }
 
-Realization render_console(iroha::Entity entity) {
+Realization render_console(iroha::Entity entity, const iroha::LocaleConfig& locale) {
     const auto& console = *entity.get<TextConsole>();
     auto container = std::make_unique<QWidget>();
     auto* layout = new QVBoxLayout(container.get());
@@ -804,39 +813,39 @@ Realization render_console(iroha::Entity entity) {
     auto* output = new QTextBrowser(container.get());
     output->setOpenLinks(false);
     output->setOpenExternalLinks(false);
-    output->setAccessibleName(QStringLiteral("Console output"));
+    output->setAccessibleName(display(iroha::Text::catalog("clockwork.console.output").fallback("Console output"), locale));
     connect_link_clicks(*output, entity);
     layout->addWidget(output, 1);
     if (console.show_input) {
         auto* input_row = new QHBoxLayout();
         layout->addLayout(input_row);
-        auto* prompt = new QLabel(QString::fromStdString(console.prompt), container.get());
+        auto* prompt = new QLabel(display(console.prompt, locale), container.get());
         prompt->setTextFormat(Qt::PlainText);
-        prompt->setVisible(!console.prompt.empty());
+        prompt->setVisible(!prompt->text().isEmpty());
         input_row->addWidget(prompt);
         ConsoleEditor* input;
         if (console.multiline) {
             auto* editor = new QPlainTextEdit(container.get());
-            editor->setPlaceholderText(QString::fromStdString(console.placeholder));
-            editor->setAccessibleName(QStringLiteral("Console input"));
+            editor->setPlaceholderText(display(console.placeholder, locale));
+            editor->setAccessibleName(display(iroha::Text::catalog("clockwork.console.input").fallback("Console input"), locale));
             editor->setFixedHeight(editor->fontMetrics().lineSpacing() * 3 + 16);
             input_row->addWidget(editor, 1);
             input = new ConsoleEditor(editor, entity, true, [editor] { return editor->toPlainText(); },
                 [editor](const QString& text) { editor->setPlainText(text); editor->moveCursor(QTextCursor::End); });
         } else {
             auto* editor = new QLineEdit(container.get());
-            editor->setPlaceholderText(QString::fromStdString(console.placeholder));
-            editor->setAccessibleName(QStringLiteral("Console input"));
+            editor->setPlaceholderText(display(console.placeholder, locale));
+            editor->setAccessibleName(display(iroha::Text::catalog("clockwork.console.input").fallback("Console input"), locale));
             input_row->addWidget(editor, 1);
             input = new ConsoleEditor(editor, entity, false, [editor] { return editor->text(); },
                 [editor](const QString& text) { editor->setText(text); });
         }
-        auto* send = new QPushButton(QStringLiteral("Send"), container.get());
+        auto* send = new QPushButton(display(iroha::Text::catalog("clockwork.console.send").fallback("Send"), locale), container.get());
         input_row->addWidget(send);
         QObject::connect(send, &QPushButton::clicked, input, [input] { input->submit(); });
     }
 
-    auto refresh = [entity, output, rendered = std::size_t{0}, revision = std::size_t{0},
+    auto refresh = [entity, output, locale, rendered = std::size_t{0}, revision = std::size_t{0},
                     previous = static_cast<const TextConsole*>(nullptr)]() mutable {
         auto* state = entity.get<TextConsole>();
         if (!state) return;
@@ -850,7 +859,7 @@ Realization render_console(iroha::Entity entity) {
             previous = state;
         }
         for (; rendered < state->entries.size(); ++rendered) {
-            append_console_entry(*output, state->entries[rendered], rendered == 0);
+            append_console_entry(*output, state->entries[rendered], rendered == 0, locale);
         }
         scrollbar->setValue(follow ? scrollbar->maximum() : position);
     };
@@ -897,11 +906,11 @@ protected:
     void nextCheckState() override {}
 };
 
-Realization render_radio(RadioBinding binding) {
-    auto view = std::make_unique<ControlledRadioButton>(QString::fromStdString(binding.text()));
+Realization render_radio(RadioBinding binding, const iroha::LocaleConfig& locale) {
+    auto view = std::make_unique<ControlledRadioButton>(display(binding.text(), locale));
     view->setAutoExclusive(false);
-    auto refresh = [button = view.get(), selected = std::move(binding.selected), text = std::move(binding.text)] {
-        button->setText(QString::fromStdString(text()));
+    auto refresh = [button = view.get(), selected = std::move(binding.selected), text = std::move(binding.text), locale] {
+        button->setText(display(text(), locale));
         button->setChecked(selected());
     };
     QObject::connect(view.get(), &QRadioButton::clicked, view.get(), std::move(binding.select));
@@ -934,19 +943,19 @@ void replace_images_with_alt_text(QTextDocument& document) {
     }
 }
 
-Realization render_rich_text(iroha::Entity entity) {
+Realization render_rich_text(iroha::Entity entity, const iroha::LocaleConfig& locale) {
     auto view = std::make_unique<QTextBrowser>();
     view->setOpenLinks(false);
     view->setOpenExternalLinks(false);
-    view->setAccessibleName(QStringLiteral("Rich text"));
+    view->setAccessibleName(display(iroha::Text::catalog("clockwork.rich-text").fallback("Rich text"), locale));
     view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     connect_link_clicks(*view, entity);
-    auto refresh = [browser = view.get(), entity, last = std::optional<std::string>{}]() mutable {
+    auto refresh = [browser = view.get(), entity, locale, last = std::optional<iroha::Text>{}]() mutable {
         const auto* content = iroha::get<RichTextContent>(entity);
         if (!content || (last && *last == content->markdown_source)) return;
         last = content->markdown_source;
         auto* document = browser->document();
-        document->setMarkdown(QString::fromStdString(content->markdown_source),
+        document->setMarkdown(display(content->markdown_source, locale),
             QTextDocument::MarkdownFeatures{QTextDocument::MarkdownDialectGitHub, QTextDocument::MarkdownNoHTML});
         replace_images_with_alt_text(*document);
     };
@@ -954,47 +963,47 @@ Realization render_rich_text(iroha::Entity entity) {
     return {std::move(view), std::move(refresh)};
 }
 
-Realization render_content(const Component& component, const RadioGroupView& group, int fallback_depth) {
+Realization render_content(const Component& component, const RadioGroupView& group, int fallback_depth, const iroha::LocaleConfig& locale) {
     auto entity = component.entity();
     if (group.bind) {
         auto binding = group.bind(component);
         if (binding.selected) {
-            return render_radio(std::move(binding));
+            return render_radio(std::move(binding), locale);
         }
     }
     if (auto nested = component.radio_group(); nested.children) {
-        return render_box(entity.children(), QBoxLayout::TopToBottom, nested);
+        return render_box(entity.children(), QBoxLayout::TopToBottom, nested, locale);
     }
     if (auto mount = component.mount()) {
         Realization rendered;
-        mount->present([&] { rendered = render(mount->root); });
+        mount->present([&] { rendered = render(mount->root, locale); });
         return {std::move(rendered.view), [entity, refresh = std::move(rendered.refresh)] {
             if (auto* mount = iroha::get<CompositeMount>(entity)) mount->present(refresh);
         }};
     }
     if (component.get_if<Row>()) {
-        return render_box(entity.children(), QBoxLayout::LeftToRight, group);
+        return render_box(entity.children(), QBoxLayout::LeftToRight, group, locale);
     }
     if (component.get_if<Column>()) {
-        return render_box(entity.children(), QBoxLayout::TopToBottom, group);
+        return render_box(entity.children(), QBoxLayout::TopToBottom, group, locale);
     }
     if (component.get_if<Stack>()) {
-        return render_stack(entity, group);
+        return render_stack(entity, group, locale);
     }
     if (const auto* table = component.get_if<Table>()) {
-        return render_table(entity, *table, group);
+        return render_table(entity, *table, group, locale);
     }
     if (component.get_if<Slot>()) {
-        return render_wrapper(entity, group, true);
+        return render_wrapper(entity, group, true, locale);
     }
     if (component.get_if<Box>()) {
-        return render_decorated_box(entity, group);
+        return render_decorated_box(entity, group, locale);
     }
     if (component.get_if<TabsContainer>()) {
-        return render_tabs(entity, group);
+        return render_tabs(entity, group, locale);
     }
     if (component.get_if<Tab>()) {
-        return render_wrapper(entity, group, false);
+        return render_wrapper(entity, group, false, locale);
     }
     if (component.get_if<Separator>()) {
         auto line = std::make_unique<QFrame>();
@@ -1004,19 +1013,19 @@ Realization render_content(const Component& component, const RadioGroupView& gro
         return {std::move(line)};
     }
     if (component.get_if<Toggle>()) {
-        return render_boolean<QPushButton, Toggle>(entity);
+        return render_boolean<QPushButton, Toggle>(entity, locale);
     }
     if (component.get_if<Checkbox>()) {
-        return render_boolean<QCheckBox, Checkbox>(entity);
+        return render_boolean<QCheckBox, Checkbox>(entity, locale);
     }
     if (component.get_if<Input<>>()) {
         return render_text_input(entity);
     }
     if (component.get_if<TextConsole>()) {
-        return render_console(entity);
+        return render_console(entity, locale);
     }
     if (component.get_if<RichText>()) {
-        return render_rich_text(entity);
+        return render_rich_text(entity, locale);
     }
     if (component.get_if<Input<int>>()) {
         return render_number_input<int>(entity);
@@ -1041,14 +1050,14 @@ Realization render_content(const Component& component, const RadioGroupView& gro
         auto view = std::make_unique<QLabel>();
         view->setTextFormat(Qt::PlainText);
         view->setWordWrap(true);
-        auto refresh = [label = view.get(), entity, font = view->font()] {
-            update_text(*label, *iroha::get<SimpleText>(entity), font);
+        auto refresh = [label = view.get(), entity, locale, font = view->font()] {
+            update_text(*label, *iroha::get<SimpleText>(entity), font, locale);
         };
         refresh();
         return {std::move(view), refresh};
     }
     if (component.get_if<IconButton>()) {
-        return render_icon_button(entity);
+        return render_icon_button(entity, locale);
     }
     if (component.get_if<Button>()) {
         auto view = std::make_unique<QPushButton>();
@@ -1059,9 +1068,9 @@ Realization render_content(const Component& component, const RadioGroupView& gro
                 invoke();
             }
         });
-        auto refresh = [view = view.get(), entity, callback] {
+        auto refresh = [view = view.get(), entity, callback, locale] {
             auto* button = iroha::get<Button>(entity);
-            view->setText(QString::fromStdString(button->text));
+            view->setText(display(button->text, locale));
             view->setEnabled(button->enabled);
             *callback = [entity] { activate_node<Button>(entity); };
         };
@@ -1072,14 +1081,14 @@ Realization render_content(const Component& component, const RadioGroupView& gro
         throw std::logic_error("Clockwork Qt fallback chain exceeds 32 steps");
     }
     auto fallback = std::make_shared<Component>(component.fallback());
-    auto rendered = render(*fallback, group, fallback_depth + 1);
+    auto rendered = render(*fallback, locale, group, fallback_depth + 1);
     return {std::move(rendered.view), [fallback, refresh = std::move(rendered.refresh)] { refresh(); }};
 }
 
-Realization render(const Component& component, const RadioGroupView& group, int fallback_depth) {
+Realization render(const Component& component, const iroha::LocaleConfig& locale, const RadioGroupView& group, int fallback_depth) {
     auto entity = component.entity();
     Realization rendered;
-    present_node(entity, [&] { rendered = render_content(component, group, fallback_depth); });
+    present_node(entity, [&] { rendered = render_content(component, group, fallback_depth, locale); });
     if (!rendered.view) throw std::logic_error("Clockwork node is no longer available");
     rendered = with_node_presentation(entity, std::move(rendered));
     if (!rendered.view->property(node_property).isValid())
@@ -1098,7 +1107,8 @@ Realization render(const Component& component, const RadioGroupView& group, int 
 
 namespace clockwork::qt {
 
-Host::Host(QWidget& window) : lifetime_(std::make_shared<int>(0)) {
+Host::Host(QWidget& window, std::optional<iroha::LocaleConfig> locale)
+    : lifetime_(std::make_shared<int>(0)), locale_(std::move(locale)) {
     if (window.layout()) {
         throw std::invalid_argument("Clockwork Qt host requires a window without a layout");
     }
@@ -1136,7 +1146,8 @@ void Host::set_root(const ui::Component& component) {
 
 void Host::set_root(iroha::Entity entity) {
     if (entity == root_) return;
-    auto root = render(ui::Node::from_entity(entity));
+    const auto* world_locale = entity.world().get<iroha::LocaleConfig>();
+    auto root = render(ui::Node::from_entity(entity), locale_.value_or(world_locale ? *world_locale : iroha::LocaleConfig{}));
     auto observer = iroha::listen<NodeChanged>(entity, [this, lifetime = std::weak_ptr<void>{lifetime_},
                                                           entity](const iroha::Event<NodeChanged>&) {
         if (!lifetime.expired() && root_ == entity && refresh_) refresh_();

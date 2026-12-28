@@ -2,6 +2,8 @@
 
 Paths are relative to the Iroha producer checkout unless indicated otherwise. Search for the listed symbols before reading a module.
 
+For `Text`, MF2 catalogs, or locale configuration, start with `docs/LOCALIZATION.md`. The value API lives in `iroha/src/localization.cppm` and YAML parsing and formatting live in `iroha/src/localization.cpp`.
+
 | Need | File | Search anchors |
 |---|---|---|
 | ECPB API and behavior examples | `docs/ECPB.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, `require_payload`, `observe`, World and clock examples |

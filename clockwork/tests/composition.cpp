@@ -45,7 +45,7 @@ const Composite<TestState> shared_counter{
     .build = [](auto context) -> Component {
         return Row{.children = {
             SimpleText{}.watch(WholeState<TestState>{}, [](SimpleText& target, const StateUpdate<TestState>& update) {
-                target.set_text(std::to_string(update.current->unrelated));
+                target.set_text(iroha::TextLiteral{std::to_string(update.current->unrelated)});
             }),
             Button{.on_click = [context] { context.update([](auto& state) { ++state.unrelated; }); }},
         }};
@@ -57,7 +57,7 @@ const Composite<T> projected_counter{
     .build = [](auto context) -> Component {
         return Row{.children = {
             SimpleText{}.watch(WholeState<T>{}, [](SimpleText& target, const StateUpdate<T>& update) {
-                target.set_text(std::to_string(update.current->count));
+                target.set_text(iroha::TextLiteral{std::to_string(update.current->count)});
             }),
             Button{.on_click = [context] { context.update([](T& state) { ++state.count; }); }},
             Button{.on_click = [context] { context.emit(T{.count = 0}); }},
@@ -70,7 +70,7 @@ const std::vector<Component>& children(const CompositeMount& mount) {
 }
 
 const std::string& displayed(const CompositeMount& mount) {
-    return mount.root.get_if<Row>()->children[0].get_if<SimpleText>()->text;
+    return mount.root.get_if<Row>()->children[0].get_if<SimpleText>()->text.source();
 }
 
 void activate(const CompositeMount& mount, std::size_t index = 1) {
@@ -145,7 +145,7 @@ void verify_projected_state() {
 void verify_initial_slot_child() {
     using Count = StateMember<&TestState::unrelated>;
     auto text = SimpleText{}.watch(Count{}, [](SimpleText& target, int count) {
-        target.set_text(std::to_string(count));
+        target.set_text(iroha::TextLiteral{std::to_string(count)});
     });
     const auto slot = Slot{.child = text};
     const Composite<TestState> definition{
@@ -157,18 +157,18 @@ void verify_initial_slot_child() {
     auto first_child = first->root.get_if<Slot>()->child();
     auto second_child = second->root.get_if<Slot>()->child();
     check(first_child && second_child && first_child != second_child, "slot copies own their initial child");
-    check(first_child->get_if<SimpleText>()->text == "7", "slot delivers initial state to its child");
+    check(first_child->get_if<SimpleText>()->text.source() == "7", "slot delivers initial state to its child");
 
     source->update([](auto& value) { value.unrelated = 8; });
-    check(first_child == first->root.get_if<Slot>()->child() && first_child->get_if<SimpleText>()->text == "8",
+    check(first_child == first->root.get_if<Slot>()->child() && first_child->get_if<SimpleText>()->text.source() == "8",
           "slot keeps its initial child mounted through state updates");
-    check(second_child->get_if<SimpleText>()->text == "7", "other slot mounts stay independent");
+    check(second_child->get_if<SimpleText>()->text.source() == "7", "other slot mounts stay independent");
 
     auto changed = slot;
     changed.clear();
     check(changed.empty(), "initial slot child can be cleared");
-    changed.set_child(SimpleText{.text = "replacement"});
-    check(changed.child()->get_if<SimpleText>()->text == "replacement", "slot accepts a replacement");
+    changed.set_child(SimpleText{.text = iroha::TextLiteral{"replacement"}});
+    check(changed.child()->get_if<SimpleText>()->text.source() == "replacement", "slot accepts a replacement");
 }
 
 struct GameState {
@@ -186,13 +186,13 @@ void verify_entity_nodes() {
         .build = [game](auto context) -> Node {
             return Row{.children = {
                 SimpleText{}.watch(game, Score{}, [](SimpleText& text, int value) {
-                    text.set_text(std::to_string(value));
+                    text.set_text(iroha::TextLiteral{std::to_string(value)});
                 }),
                 Input<int>{}.bind_two_way(game, Score{}),
                 SimpleText{}.watch(Count{}, [](SimpleText& text, int value) {
-                    text.set_text(std::to_string(value));
+                    text.set_text(iroha::TextLiteral{std::to_string(value)});
                 }),
-                Slot{.child = Button{.text = "Initial"}}
+                Slot{.child = Button{.text = iroha::TextLiteral{"Initial"}}}
             }};
         }
     };
@@ -205,22 +205,22 @@ void verify_entity_nodes() {
     check(iroha::get<iroha::Parent>(row)->entity == entity && children.size() == 4,
           "Composite hierarchy did not match its node tree");
     auto label = children[0], input = children[1], own_label = children[2], slot = children[3];
-    check(iroha::find_component<NodeBehavior<SimpleText>>(label) && iroha::get<SimpleText>(label)->text == "10"
-        && iroha::get<SimpleText>(own_label)->text == "7", "Initial external and local watches did not run");
+    check(iroha::find_component<NodeBehavior<SimpleText>>(label) && iroha::get<SimpleText>(label)->text.source() == "10"
+        && iroha::get<SimpleText>(own_label)->text.source() == "7", "Initial external and local watches did not run");
     check(iroha::get<Input<int>>(input)->value == 10, "External binding did not read game state");
     change_node<Input<int>>(input, 12);
-    check(iroha::get<GameState>(game)->score == 12 && iroha::get<SimpleText>(label)->text == "12",
+    check(iroha::get<GameState>(game)->score == 12 && iroha::get<SimpleText>(label)->text.source() == "12",
           "External binding did not write the actual game entity");
     present_node(input, [&] { change_node<Input<int>>(input, 99); });
     check(iroha::get<GameState>(game)->score == 12, "Presentation feedback was not blocked");
     iroha::update<TestState>(entity, [](auto& value) { value.unrelated = 13; });
-    check(iroha::get<SimpleText>(own_label)->text == "13" && iroha::get<SimpleText>(label)->text == "12",
+    check(iroha::get<SimpleText>(own_label)->text.source() == "13" && iroha::get<SimpleText>(label)->text.source() == "12",
           "Local state and external state were mixed");
 
     auto original = slot.children().front();
-    iroha::get<Slot>(slot)->set_child(SimpleText{.text = "Replacement"});
+    iroha::get<Slot>(slot)->set_child(SimpleText{.text = iroha::TextLiteral{"Replacement"}});
     auto replacement = slot.children().front();
-    check(!iroha::is_alive(original) && iroha::get<SimpleText>(replacement)->text == "Replacement",
+    check(!iroha::is_alive(original) && iroha::get<SimpleText>(replacement)->text.source() == "Replacement",
           "Replacing a Slot did not replace the real subtree");
     iroha::get<Slot>(slot)->clear();
     check(!iroha::is_alive(replacement) && slot.children().empty(),
@@ -239,7 +239,7 @@ void verify_slot_unmount_during_delivery() {
     const Composite<TestState> screen{
         .build = [](auto) -> Node {
             return Slot{.child = SimpleText{}.watch(Count{}, [](SimpleText& text, int value) {
-                text.set_text(std::to_string(value));
+                text.set_text(iroha::TextLiteral{std::to_string(value)});
             })}.watch(Count{}, [](Slot& slot, int value) {
                 if (value == 0) slot.clear();
             });
@@ -331,7 +331,7 @@ void verify_node_ids() {
         .node_id = "composable",
         .build = [](auto) -> Node {
             return Column{.node_id = "body", .children = {
-                Button{.node_id = "deep", .text = "Action"}
+                Button{.node_id = "deep", .text = iroha::TextLiteral{"Action"}}
             }};
         }
     };
@@ -353,7 +353,7 @@ void verify_node_ids() {
         Input<int>{.node_id = "integer-input"},
         Input<float>{.node_id = "float-input"},
         RadioGroup<int>{.node_id = "radio-group", .value = 1, .children = {
-            Radio<int>{.node_id = "radio", .value = 1, .text = "One"}
+            Radio<int>{.node_id = "radio", .value = 1, .text = iroha::TextLiteral{"One"}}
         }},
         Slot{.node_id = "slot", .child = SimpleText{.node_id = "old-child"}},
         SimpleText{.node_id = ""},
@@ -416,44 +416,44 @@ void verify_rich_text() {
     auto root = Node{Column{.children = {
         RichText{.node_id = "rich-text"}.watch(source->entity(), MarkdownMember{},
             [](RichTextContent& content, const std::string& markdown) {
-                content.markdown_source = markdown;
+                content.markdown_source = iroha::TextLiteral{markdown};
             }),
-        RichText{.node_id = "static-rich-text", .markdown_source = "## Static *text*"},
+        RichText{.node_id = "static-rich-text", .markdown_source = iroha::TextLiteral{"## Static *text*"}},
     }}}.create();
     const auto entity = find_node(root, "rich-text");
     check(entity.get<RichText>() && entity.get<RichTextContent>()
-        && entity.get<RichTextContent>()->markdown_source == "# Initial",
+        && entity.get<RichTextContent>()->markdown_source.source() == "# Initial",
         "RichText did not materialize its node and content payloads or deliver its initial binding");
     const auto static_entity = find_node(root, "static-rich-text");
     check(static_entity.get<RichTextContent>()
-        && static_entity.get<RichTextContent>()->markdown_source == "## Static *text*"
+        && static_entity.get<RichTextContent>()->markdown_source.source() == "## Static *text*"
         && !static_entity.get<RichText>()->markdown_source,
         "RichText .markdown_source did not materialize its content payload or remained on the widget");
 
     int refreshes = 0;
     root.listen<NodeChanged>([&](const iroha::Event<NodeChanged>&) { ++refreshes; });
     source->update([](ContentState& state) { state.markdown = "| A | B |\n| --- | --- |\n| 1 | 2 |"; });
-    check(entity.get<RichTextContent>()->markdown_source
+    check(entity.get<RichTextContent>()->markdown_source.source()
         == "| A | B |\n| --- | --- |\n| 1 | 2 |" && refreshes == 1,
         "RichText binding did not update the content payload or signal a refresh");
-    iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = "## Direct"});
-    check(entity.get<RichTextContent>()->markdown_source == "## Direct" && refreshes == 2,
+    iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = iroha::TextLiteral{"## Direct"}});
+    check(entity.get<RichTextContent>()->markdown_source.source() == "## Direct" && refreshes == 2,
         "RichTextContent replacement did not signal a refresh");
-    iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = "## Direct"});
+    iroha::set<RichTextContent>(entity, RichTextContent{.markdown_source = iroha::TextLiteral{"## Direct"}});
     check(refreshes == 2, "Equal RichTextContent replacement signaled a refresh");
     root.destroy_tree();
 
     auto initial_source = std::make_shared<State<ContentState>>(ContentState{});
     auto initial_root = Node{Column{.children = {
-        RichText{.node_id = "initial-rich-text", .markdown_source = "# Recipe"}.watch(
+        RichText{.node_id = "initial-rich-text", .markdown_source = iroha::TextLiteral{"# Recipe"}}.watch(
             initial_source->entity(), MarkdownMember{},
             [](RichTextContent& content, const std::string& markdown) {
-                content.markdown_source = markdown;
+                content.markdown_source = iroha::TextLiteral{markdown};
             }),
     }}}.create();
     const auto initial_entity = find_node(initial_root, "initial-rich-text");
     check(initial_entity.get<RichTextContent>()
-        && initial_entity.get<RichTextContent>()->markdown_source == "# Initial",
+        && initial_entity.get<RichTextContent>()->markdown_source.source() == "# Initial",
         "RichText binding did not override initial .markdown_source content");
     initial_root.destroy_tree();
 }
@@ -461,7 +461,7 @@ void verify_rich_text() {
 void verify_text_console() {
     std::vector<std::string> submissions;
     auto root = Node{Column{.children = {
-        TextConsole{.node_id = "console", .prompt = "> "}
+        TextConsole{.node_id = "console", .prompt = iroha::TextLiteral{"> "}}
             .on_submit([&](std::string value) { submissions.push_back(std::move(value)); })
             .completion([](const std::string& value) { return std::vector<std::string>{value + " help"}; }),
         TextConsole{.node_id = "chat", .history = false, .multiline = true},
@@ -477,12 +477,12 @@ void verify_text_console() {
     });
     int refreshes = 0;
     root.listen<NodeChanged>([&](const iroha::Event<NodeChanged>&) { ++refreshes; });
-    console->print("hello");
-    console->warn("warning");
-    console->error("error");
-    console->important("important");
-    console->note("note");
-    console->markdown("**bold**");
+    console->print(iroha::TextLiteral{"hello"});
+    console->warn(iroha::TextLiteral{"warning"});
+    console->error(iroha::TextLiteral{"error"});
+    console->important(iroha::TextLiteral{"important"});
+    console->note(iroha::TextLiteral{"note"});
+    console->markdown(iroha::TextLiteral{"**bold**"});
     check(console->entries.size() == 6 && console->entries[1].style == ConsoleStyle::warning
         && console->entries[2].style == ConsoleStyle::error && console->entries[3].style == ConsoleStyle::important
         && console->entries[4].style == ConsoleStyle::note && console->entries[5].style == ConsoleStyle::markdown
@@ -509,7 +509,7 @@ void verify_box() {
     auto root = Node{Column{.children = {
         Box{.node_id = "box", .border_color = 0xFF123456, .border_width = 2,
             .border_radius = 8, .background_color = 0x80445566,
-            .child = Slot{.node_id = "slot", .child = Button{.node_id = "button", .text = "Click"}}},
+            .child = Slot{.node_id = "slot", .child = Button{.node_id = "button", .text = iroha::TextLiteral{"Click"}}}},
     }}}.create();
     const auto box = find_node(root, "box");
     const auto slot = find_node(box, "slot");
@@ -533,12 +533,12 @@ void verify_box() {
 
 void verify_tabs() {
     const auto title = Composite<TestState>{.build = [](auto) -> Component {
-        return SimpleText{.node_id = "header-label", .text = "Custom"};
+        return SimpleText{.node_id = "header-label", .text = iroha::TextLiteral{"Custom"}};
     }};
     const auto tabs = Node{TabsContainer{.node_id = "tabs", .children = {
-        Tab{.node_id = "first", .name = "First", .child = SimpleText{.node_id = "first-content", .text = "One"}},
-        Tab{.node_id = "second", .name = "Fallback", .title = title(),
-            .child = SimpleText{.node_id = "second-content", .text = "Two"}},
+        Tab{.node_id = "first", .name = iroha::TextLiteral{"First"}, .child = SimpleText{.node_id = "first-content", .text = iroha::TextLiteral{"One"}}},
+        Tab{.node_id = "second", .name = iroha::TextLiteral{"Fallback"}, .title = title(),
+            .child = SimpleText{.node_id = "second-content", .text = iroha::TextLiteral{"Two"}}},
     }}}.create();
     const auto first = find_node(tabs, "first");
     const auto second = find_node(tabs, "second");
@@ -547,7 +547,7 @@ void verify_tabs() {
     check(tabs.component<iroha::ParentOf>() && tabs.children().size() == 2
         && first.component<iroha::WrapperOf>() && second.component<iroha::WrapperOf>()
         && first.children().size() == 1 && second.children().size() == 1, "Tabs did not realize the intended hierarchy");
-    check(first.get<Name>()->value == "First" && !first.get<TabTitle>() && second.get<Name>()->value == "Fallback"
+    check(first.get<Name>()->value.source() == "First" && !first.get<TabTitle>() && second.get<Name>()->value.source() == "Fallback"
         && header_label && tab_title_entity(second) == header, "Tab title or fallback Name was not materialized");
     int events = 0;
     tabs.listen<TabSelected>([&](const iroha::Event<TabSelected>& event) {
@@ -559,9 +559,9 @@ void verify_tabs() {
         "Invalid or repeated tab selection changed state");
     int changes = 0;
     tabs.listen<NodeChanged>([&](const iroha::Event<NodeChanged>&) { ++changes; });
-    header_label.update<SimpleText>([](SimpleText& text) { text.set_text("Updated"); });
-    second.set(Name{"Renamed"});
-    check(changes >= 2 && second.get<Name>()->value == "Renamed", "Header updates did not invalidate the tabs");
+    header_label.update<SimpleText>([](SimpleText& text) { text.set_text(iroha::TextLiteral{"Updated"}); });
+    second.set(Name{iroha::TextLiteral{"Renamed"}});
+    check(changes >= 2 && second.get<Name>()->value.source() == "Renamed", "Header updates did not invalidate the tabs");
     tabs.destroy_tree();
     check(!header.is_alive() && !header_label.is_alive(), "Owned tab title tree survived destruction");
 }
@@ -576,7 +576,7 @@ void verify_navigation_slot() {
     }}}.create();
     const auto dynamic = Component{NavigationSlot{.history = history,
         .resolve = [](const iroha::HistoryEntry& entry) -> std::optional<Component> {
-            if (entry.entity) return SimpleText{.node_id = "item", .text = std::to_string(entry.entity.value())};
+            if (entry.entity) return SimpleText{.node_id = "item", .text = iroha::TextLiteral{std::to_string(entry.entity.value())}};
             return std::nullopt;
         }}}.create();
     const auto initial = find_node(mapped, "home");
@@ -585,7 +585,7 @@ void verify_navigation_slot() {
     const auto details = find_node(mapped, "details");
     const auto item_node = find_node(dynamic, "item");
     check(details && item_node && !initial.is_alive(), "Navigation did not replace previous subtree");
-    check(item_node.get<SimpleText>()->text == std::to_string(item.value()), "Resolver lost entity binding");
+    check(item_node.get<SimpleText>()->text.source() == std::to_string(item.value()), "Resolver lost entity binding");
     iroha::push_history(history, {"details", item});
     check(find_node(mapped, "details") == details, "Identical current route remounted");
     iroha::replace_history(history, {"unknown"});
@@ -605,10 +605,10 @@ void verify_navigation_slot() {
 
 void verify_layout_sizing() {
     auto root = Node{Column{.children = {
-        SimpleText{.node_id = "shrink", .text = "A"}.shrink(),
-        SimpleText{.node_id = "grow", .text = "B"}.grow(),
-        SimpleText{.node_id = "fixed", .text = "C"}.fixed(120.f),
-        SimpleText{.node_id = "weight", .text = "D"}.grow(2.f),
+        SimpleText{.node_id = "shrink", .text = iroha::TextLiteral{"A"}}.shrink(),
+        SimpleText{.node_id = "grow", .text = iroha::TextLiteral{"B"}}.grow(),
+        SimpleText{.node_id = "fixed", .text = iroha::TextLiteral{"C"}}.fixed(120.f),
+        SimpleText{.node_id = "weight", .text = iroha::TextLiteral{"D"}}.grow(2.f),
     }}}.create();
     const auto expect = [&](std::string_view id, SizingMode mode, float value) {
         const auto* sizing = find_node(root, id).get<LayoutSizing>();
@@ -630,8 +630,8 @@ void verify_layout_sizing() {
 
 void verify_node_presentation() {
     auto root = Node{Column{.children = {
-        SimpleText{.node_id = "hidden", .visible = false, .text = "Hidden"},
-        Button{.node_id = "default", .text = "Visible"},
+        SimpleText{.node_id = "hidden", .visible = false, .text = iroha::TextLiteral{"Hidden"}},
+        Button{.node_id = "default", .text = iroha::TextLiteral{"Visible"}},
     }}}.create();
     auto hidden = find_node(root, "hidden");
     auto visible = find_node(root, "default");
@@ -664,13 +664,13 @@ void verify_node_presentation() {
     check(refreshes == 4, "Equal NodePresentation replacement signaled a refresh");
     root.destroy_tree();
 
-    auto recipe_hidden = Node{SimpleText{.node_id = "recipe-hidden", .text = "Hidden"}.hide()}.create();
+    auto recipe_hidden = Node{SimpleText{.node_id = "recipe-hidden", .text = iroha::TextLiteral{"Hidden"}}.hide()}.create();
     check(recipe_hidden.get<NodePresentation>() && !recipe_hidden.get<NodePresentation>()->visible,
         "Recipe hide() did not materialize a hidden NodePresentation payload");
-    auto recipe_visible = Node{SimpleText{.text = "Visible"}.show()}.create();
+    auto recipe_visible = Node{SimpleText{.text = iroha::TextLiteral{"Visible"}}.show()}.create();
     check(!recipe_visible.get<NodePresentation>(),
         "Recipe show() created a NodePresentation payload when absent");
-    auto recipe_restored = Node{SimpleText{.text = "Restored"}.hide().show()}.create();
+    auto recipe_restored = Node{SimpleText{.text = iroha::TextLiteral{"Restored"}}.hide().show()}.create();
     check(recipe_restored.get<NodePresentation>() && recipe_restored.get<NodePresentation>()->visible,
         "Recipe show() did not restore an existing visibility setting");
     recipe_hidden.destroy_tree();

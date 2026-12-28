@@ -654,7 +654,7 @@ using Stack = Sequence<SequenceDirection::zindex>;
 struct Table : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
-    std::vector<std::string> headers;
+    std::vector<iroha::Text> headers;
     // Cells in row-major order, one child per column of each row.
     std::vector<Component> children;
 };
@@ -671,29 +671,29 @@ struct Separator : detail::RequiredComponent {
 struct SimpleText : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
-    std::string text;
+    iroha::Text text;
     SimpleTextStyle style = SimpleTextStyle::normal;
     ComponentSubscriptions<SimpleText> subscriptions;
 
-    void set_text(std::string value) { text = std::move(value); }
+    void set_text(iroha::Text value) { text = std::move(value); }
 };
 
 struct RichTextContent {
-    std::string markdown_source;
+    iroha::Text markdown_source;
     bool operator==(const RichTextContent&) const = default;
 };
 
 struct RichText : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
-    std::optional<std::string> markdown_source;
+    std::optional<iroha::Text> markdown_source;
     ComponentSubscriptions<RichTextContent> subscriptions;
 };
 
 struct Button : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
-    std::string text;
+    iroha::Text text;
     std::function<void()> on_click;
     bool enabled = true;
     ComponentSubscriptions<Button> subscriptions;
@@ -714,7 +714,7 @@ struct IconButton : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
     Icons icon;
-    std::string label;
+    iroha::Text label;
     std::function<void()> on_click;
     bool enabled = true;
     ComponentSubscriptions<IconButton> subscriptions;
@@ -809,7 +809,7 @@ struct Input<T> : detail::RequiredComponent {
 enum class ConsoleStyle { normal, warning, error, important, note, markdown };
 
 struct ConsoleEntry {
-    std::string text;
+    iroha::Text text;
     ConsoleStyle style = ConsoleStyle::normal;
     bool operator==(const ConsoleEntry&) const = default;
 };
@@ -817,8 +817,8 @@ struct ConsoleEntry {
 struct TextConsole : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
-    std::string prompt;
-    std::string placeholder;
+    iroha::Text prompt;
+    iroha::Text placeholder;
     bool history = true;
     bool multiline = false;
     bool show_input = true;
@@ -843,17 +843,17 @@ struct TextConsole : detail::RequiredComponent {
         return std::forward<Self>(self);
     }
 
-    void append(std::string text, ConsoleStyle style = ConsoleStyle::normal) {
+    void append(iroha::Text text, ConsoleStyle style = ConsoleStyle::normal) {
         entries.push_back({std::move(text), style});
         if (entity) detail::node_changed(entity);
     }
 
-    void print(std::string text) { append(std::move(text)); }
-    void warn(std::string text) { append(std::move(text), ConsoleStyle::warning); }
-    void error(std::string text) { append(std::move(text), ConsoleStyle::error); }
-    void important(std::string text) { append(std::move(text), ConsoleStyle::important); }
-    void note(std::string text) { append(std::move(text), ConsoleStyle::note); }
-    void markdown(std::string text) { append(std::move(text), ConsoleStyle::markdown); }
+    void print(iroha::Text text) { append(std::move(text)); }
+    void warn(iroha::Text text) { append(std::move(text), ConsoleStyle::warning); }
+    void error(iroha::Text text) { append(std::move(text), ConsoleStyle::error); }
+    void important(iroha::Text text) { append(std::move(text), ConsoleStyle::important); }
+    void note(iroha::Text text) { append(std::move(text), ConsoleStyle::note); }
+    void markdown(iroha::Text text) { append(std::move(text), ConsoleStyle::markdown); }
 
     void clear() {
         entries.clear();
@@ -886,12 +886,12 @@ struct Radio : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
     T value;
-    std::string text;
+    iroha::Text text;
 };
 
 // Renderer access to a group without exposing its option value type.
 struct RadioBinding {
-    std::function<std::string()> text;
+    std::function<iroha::Text()> text;
     std::function<bool()> selected;
     std::function<void()> select;
 };
@@ -997,7 +997,7 @@ struct RadioGroup : detail::RequiredComponent {
             auto child_entity = child.entity();
             return {[child_entity] {
                         auto* current = iroha::get<Radio<T>>(child_entity);
-                        return current ? current->text : std::string{};
+                        return current ? current->text : iroha::Text{};
                     },
                     [entity, child_entity] {
                         auto* group = iroha::get<RadioGroup<T>>(entity);
@@ -1143,7 +1143,7 @@ struct Box : detail::RequiredComponent {
 };
 
 struct Name {
-    std::string value;
+    iroha::Text value;
     bool operator==(const Name&) const = default;
 };
 
@@ -1173,7 +1173,7 @@ struct TreeOwner {
 struct Tab : detail::RequiredComponent {
     std::optional<std::string> node_id;
     std::optional<bool> visible;
-    std::string name;
+    iroha::Text name;
     std::optional<Component> title;
     detail::SingleChild child;
     ComponentSubscriptions<Tab> subscriptions;

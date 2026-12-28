@@ -58,6 +58,8 @@ absolute `IROHA_SDK` override.
 
 ## Provisional dependencies
 
+- Iroha uses ICU4C 77.1 for MessageFormat 2 and yaml-cpp for catalog parsing. The Windows ICU package builds locale data along with the libraries. Building that dependency from scratch requires a Python 3 launcher available as `py -3`.
+
 - Qt for a first proof of concept Clockwork UIKit implementation. Do not assume that Qt is a permanent dependency; it is a temporary expedient for prototyping. The Qt build is a known pain point; do not introduce additional complexity or obscure the actual build requirements.
 - Catch2 was suggested for interim unit tests; adopt it if useful, without designing a new test framework before actual needs emerge.
 - Filament is the first intended 3D backend. A 2D drawing library (e.g. Skia or Blend2D) is a candidate for later evaluation, not a selected dependency. Wicked is a candidate for a second renderer, not an initial requirement.

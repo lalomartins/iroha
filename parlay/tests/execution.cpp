@@ -22,7 +22,7 @@ const InteractionState& state(Entity session) { return *session.get<InteractionS
 
 void text(Entity session, std::string expected, MessageKind kind = MessageKind::dialogue) {
     check(state(session).status == Status::awaiting_advance && state(session).message
-        && state(session).message->text == expected && state(session).message->kind == kind,
+        && iroha::resolve_text(state(session).message->text).value == expected && state(session).message->kind == kind,
         "Unexpected interaction message");
 }
 
@@ -31,16 +31,16 @@ struct Inventory { int gold = 0; bool operator==(const Inventory&) const = defau
 
 void nested_branches() {
     auto definition = interaction("branch", {
-        narration("Intro"),
+        narration("intro", "Intro"),
         node({
-            reply("Ask", {
-                line("Answer"),
-                choice("Follow-up", {line("More")}),
-                choice("No thanks"),
+            reply("ask", "Ask", {
+                line("answer", "Answer"),
+                choice("follow-up", "Follow-up", {line("more", "More")}),
+                choice("no-thanks", "No thanks"),
             }).category("questions"),
-            choice("Skip", {line("Skipped")}),
+            choice("skip", "Skip", {line("skipped", "Skipped")}),
         }),
-        line("Continue"),
+        line("continue", "Continue"),
     });
     auto session = start_interaction(definition);
     text(session, "Intro", MessageKind::narration);
@@ -97,19 +97,19 @@ void dynamic_choices_and_instances() {
     int text_evaluations = 0;
     auto definition = interaction("loop", {
         node("menu", {
-            node({line("Should be skipped"), effect([](Context& ctx) { ctx.session.get<LocalState>()->count = 100; })})
+            node({line("should-be-skipped", "Should be skipped"), effect([](Context& ctx) { ctx.session.get<LocalState>()->count = 100; })})
                 .needs([](const Context&) { return false; }),
-            reply([&](const Context& ctx) {
+            reply("dynamic-1", [&](const Context& ctx) {
                 ++text_evaluations;
                 return "Count " + std::to_string(ctx.session.get<LocalState>()->count);
             }, {
                 effect([](Context& ctx) { ++ctx.session.get<LocalState>()->count; }),
                 jump("menu"),
             }),
-            choice("Buy", {end()}).needs("Two gold", [](const Context& ctx) { return ctx.player.get<Inventory>()->gold >= 2; }),
-            choice("Leave", {end()}),
+            choice("buy", "Buy", {end()}).needs("Two gold", [](const Context& ctx) { return ctx.player.get<Inventory>()->gold >= 2; }),
+            choice("leave", "Leave", {end()}),
         }),
-        line("Unreachable"),
+        line("unreachable", "Unreachable"),
     }, {.setup = [](Context& ctx) { ctx.session.add(LocalState{}); }});
     check(text_evaluations == 0 && definition.get<InteractionDefinition>()->steps().size() == 2,
         "Definition evaluated dynamic text or lost authored steps");
@@ -119,15 +119,15 @@ void dynamic_choices_and_instances() {
     second_player.add(Inventory{0});
     auto a = start_interaction(definition, {.player = first_player});
     auto b = start_interaction(definition, {.player = second_player});
-    check(text_evaluations == 2 && state(a).choices[0].message.text == "Count 0"
-        && state(b).choices[0].message.text == "Count 0", "Session initialization was shared");
+    check(text_evaluations == 2 && iroha::resolve_text(state(a).choices[0].message.text).value == "Count 0"
+        && iroha::resolve_text(state(b).choices[0].message.text).value == "Count 0", "Session initialization was shared");
     check(state(a).choices[1].available && !state(b).choices[1].available
-        && state(b).choices[1].condition_label == "Two gold", "Conditions did not use instance context");
+        && iroha::resolve_text(*state(b).choices[1].condition_label).value == "Two gold", "Conditions did not use instance context");
     const auto old_a = state(a).choices[0].id;
     const auto old_b = state(b).choices[0].id;
     check(!choose(a, old_b) && !choose(b, state(b).choices[1].id), "Foreign or disabled choice accepted");
-    check(choose(a, old_a) && state(a).choices[0].message.text == "Count 1"
-        && state(b).choices[0].message.text == "Count 0" && !choose(a, old_a), "Jump reused choice ID or session data");
+    check(choose(a, old_a) && iroha::resolve_text(state(a).choices[0].message.text).value == "Count 1"
+        && iroha::resolve_text(state(b).choices[0].message.text).value == "Count 0" && !choose(a, old_a), "Jump reused choice ID or session data");
     auto buy = state(a).choices[1].id;
     first_player.set(Inventory{0});
     check(!choose(a, buy) && state(a).status == Status::awaiting_choice && !state(a).choices[1].available,
@@ -155,14 +155,14 @@ void effects_and_events() {
     player.add(Inventory{});
     std::vector<int> order;
     auto definition = interaction("effects", {
-        line("Start"),
+        line("start", "Start"),
         effect([&](Context& ctx) {
             check(ctx.world == world && ctx.player == player && ctx.npc == npc && ctx.actor("guide") == guide,
                 "Missing actor/world context");
             order.push_back(1);
             ctx.player.update<Inventory>([](Inventory& inventory) { inventory.gold = 1; });
         }),
-        line([&](const Context& ctx) {
+        line("dynamic-2", [&](const Context& ctx) {
             order.push_back(3);
             return std::to_string(ctx.player.get<Inventory>()->gold);
         }).actor("guide").on_enter([&](Context& ctx) {
@@ -171,7 +171,7 @@ void effects_and_events() {
             ctx.player.update<Inventory>([](Inventory& inventory) { ++inventory.gold; });
         }),
         yield_turn("guide"),
-        action("Take item"),
+        action("take-item", "Take item"),
         end(),
         effect([](Context&) { throw std::runtime_error("Unreachable effect executed"); }),
     });
@@ -205,7 +205,7 @@ void validation_and_failures() {
     };
     invalid([] { return interaction("bad", {jump("missing")}); });
     invalid([] { return interaction("bad", {node("same", {}), node("same", {})}); });
-    invalid([] { return interaction("bad", {choice("a"), line("between"), choice("b")}); });
+    invalid([] { return interaction("bad", {choice("a", "a"), line("between", "between"), choice("b", "b")}); });
     auto loop = interaction("infinite", {node("loop", {jump("loop")})});
     auto session = start_interaction(loop);
     check(state(session).status == Status::failed && !state(session).error.empty(), "Automatic loop did not stop");
@@ -218,7 +218,7 @@ void validation_and_failures() {
 }
 
 void repeated_messages() {
-    const auto definition = interaction("repeat", {line("Again"), line("Again")});
+    const auto definition = interaction("repeat", {line("again", "Again"), line("again-2", "Again")});
     const auto session = start_interaction(definition);
     auto revision = state(session).revision;
     int deliveries = 0;
@@ -235,7 +235,7 @@ void repeated_messages() {
 }
 
 void interrupted_selection() {
-    auto definition = interaction("interrupted", {choice("Select", {line("Unexpected")})});
+    auto definition = interaction("interrupted", {choice("select", "Select", {line("unexpected", "Unexpected")})});
     auto session = start_interaction(definition);
     const auto id = state(session).choices.front().id;
     session.listen<ChoiceSelected>([](const iroha::Event<ChoiceSelected>&) {
@@ -254,6 +254,31 @@ void interrupted_selection() {
 
 }
 
+void localization_scope() {
+    using namespace parlay;
+    const auto definition = interaction("camp.discovery", {
+        say("intro").fallback("Hello, {$name}!").bind("name", "Ada"),
+        choice("ask").bind("count", 3),
+    });
+    const auto session = start_interaction(definition);
+    const auto& intro = state(session).message->text;
+    check(intro.source() == "interactions.camp.discovery.intro" && !intro.is_literal()
+        && iroha::resolve_text(intro).value.find("Ada") != std::string::npos, "Scoped fallback was not bound");
+    check(advance(session), "Cannot advance localized introduction");
+    const auto& ask = state(session).choices.front().message.text;
+    auto catalogs = std::make_shared<iroha::Catalogs>();
+    catalogs->add_catalog_yaml("locale: en\nmessages: {interactions.camp.discovery.ask: 'Ask {$count} times'}\n");
+    const auto resolved = iroha::resolve_text(ask, {"en", catalogs});
+    for (const auto& diagnostic : resolved.diagnostics) std::cerr << diagnostic << '\n';
+    check(ask.source() == "interactions.camp.discovery.ask" && !ask.fallback_pattern()
+        && resolved.value.find('3') != std::string::npos,
+        "Catalog-only choice did not retain its bindings");
+    const auto custom = interaction("camp", {say("intro")}, {.localization_scope = "custom"});
+    const auto custom_session = start_interaction(custom);
+    check(state(custom_session).message->text.source() == "custom.intro", "Scope override was ignored");
+    custom_session.destroy(); custom.destroy(); session.destroy(); definition.destroy();
+}
+
 int main() {
     try {
         nested_branches();
@@ -262,6 +287,7 @@ int main() {
         validation_and_failures();
         repeated_messages();
         interrupted_selection();
+        localization_scope();
         std::cout << "Parlay tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

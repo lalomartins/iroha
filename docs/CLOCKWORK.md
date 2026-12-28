@@ -35,7 +35,7 @@ Every built-in node recipe accepts an optional `node_id` as its first designated
 
 ```cpp
 auto root = Node{Column{.node_id = "panel", .children = {
-    Button{.node_id = "confirm", .text = "Confirm"}
+    Button{.node_id = "confirm", .text = iroha::TextLiteral{"Confirm"}}
 }}}.create();
 
 if (auto button = find_node(root, "confirm")) {
@@ -56,9 +56,9 @@ The live `NodeId` Payload is the source of truth. Lookup follows the current Iro
 `Table` lays out Clockwork nodes in cells under a list of column headers. Supply one child per column in each row, in row-major order. Cells can contain interactive nodes such as buttons as well as text. For changing row counts, rebuild the table in a `Slot` while binding cell values to their sources normally.
 
 ```cpp
-Table{.headers = {"Item", "Action"}, .children = {
-    SimpleText{.text = "Apple"}, Button{.text = "Use"},
-    SimpleText{.text = "Waterskin"}, Button{.text = "Use"},
+Table{.headers = {iroha::TextLiteral{"Item"}, iroha::TextLiteral{"Action"}}, .children = {
+    SimpleText{.text = iroha::TextLiteral{"Apple"}}, Button{.text = iroha::TextLiteral{"Use"}},
+    SimpleText{.text = iroha::TextLiteral{"Waterskin"}}, Button{.text = iroha::TextLiteral{"Use"}},
 }};
 ```
 
@@ -68,10 +68,10 @@ A node can carry a `LayoutSizing` Payload to guide how a Row, Column or Table al
 
 ```cpp
 Row{.children = {
-    SimpleText{.text = "Name"}.shrink(),      // min: natural size, no grow
+    SimpleText{.text = iroha::TextLiteral{"Name"}}.shrink(),      // min: natural size, no grow
     Input<>{}.grow(),                    // max: take available space (default)
-    Button{.text = "Go"}.fixed(80.f),    // dp: fixed extent along the layout axis
-    SimpleText{.text = "Detail"}.grow(2.f),    // weight: share space 1:2 with grow()
+    Button{.text = iroha::TextLiteral{"Go"}}.fixed(80.f),    // dp: fixed extent along the layout axis
+    SimpleText{.text = iroha::TextLiteral{"Detail"}}.grow(2.f),    // weight: share space 1:2 with grow()
 }};
 ```
 
@@ -82,7 +82,7 @@ Row{.children = {
 Every required node recipe accepts an optional `.visible` flag, defaulting to true. Supplying it creates the shared optional `NodePresentation` payload; when the payload is absent, the node is visible. `NodePresentation` is the shared place for node-wide presentation properties beyond visibility.
 
 ```cpp
-Column{.visible = false, .children = {SimpleText{.text = "Hidden"}}};
+Column{.visible = false, .children = {SimpleText{.text = iroha::TextLiteral{"Hidden"}}}};
 ```
 
 Hiding a node affects presentation only: its live children, subscriptions and state are retained. Updating an existing `NodePresentation` payload with `entity.set(NodePresentation{.visible = true})` refreshes the presentation. The node payload's fluent `.hide()` and `.show()` helpers update it as well: `hide()` creates the payload if absent and updates subscribers; `show()` only updates an existing payload and does nothing when the payload is absent. Both helpers can also be chained on recipes.
@@ -97,7 +97,7 @@ The state source of a binding is the Entity holding the Payload, whether that is
 
 ```cpp
 SimpleText{}.watch(game, Score{}, [](SimpleText& text, int score) {
-    text.set_text(std::to_string(score));
+    text.set_text(iroha::TextLiteral{std::to_string(score)});
 });
 
 Input<int>{}.bind_two_way(game, Score{});
@@ -120,7 +120,7 @@ Box{
     .border_width = 2,
     .border_radius = 10,
     .background_color = 0x303B82F6,
-    .child = SimpleText{.text = "Rounded Box"},
+    .child = SimpleText{.text = iroha::TextLiteral{"Rounded Box"}},
 }
 ```
 
@@ -132,11 +132,11 @@ The child can be any Clockwork node, including a layout. It participates in norm
 
 ```cpp
 TabsContainer{.children = {
-    Tab{.name = "Common controls", .child = Column{.children = {
-        Button{.text = "Click me"},
+    Tab{.name = iroha::TextLiteral{"Common controls"}, .child = Column{.children = {
+        Button{.text = iroha::TextLiteral{"Click me"}},
         Slider{.value = 0.5f},
     }}},
-    Tab{.name = "Console", .title = SimpleText{.text = "Console", .style = SimpleTextStyle::strong},
+    Tab{.name = iroha::TextLiteral{"Console"}, .title = SimpleText{.text = iroha::TextLiteral{"Console"}, .style = SimpleTextStyle::strong},
         .child = TextConsole{}},
 }}
 ```
@@ -151,10 +151,12 @@ The gallery uses four tabs: Common controls, Console, Rich Text and Event Handli
 
 `RichText` displays formatted Markdown stored in its shared `RichTextContent` payload. `RichTextContent::markdown_source` holds the Markdown source of truth; the `RichText` payload identifies the node and carries subscriptions. A static initial value can be supplied directly with `.markdown_source` on the recipe; an attached `.watch(...)` still supplies the live value.
 
+Human-facing fields use `iroha::Text`. Use a catalog reference for localized content or `TextLiteral` for verbatim content. See [Localization](LOCALIZATION.md) for catalog registration and Host locale configuration.
+
 ```cpp
-RichText{.node_id = "notes", .markdown_source = "## Notes"};
+RichText{.node_id = "notes", .markdown_source = iroha::TextLiteral{"## Notes"}};
 RichText{.node_id = "journal"}.watch(JournalMarkdown{}, [](RichTextContent& content, const std::string& source) {
-    content.markdown_source = source;
+    content.markdown_source = iroha::TextLiteral{source};
 });
 ```
 
@@ -197,7 +199,7 @@ TextConsole is a scrollable rich-text output buffer with optional input history 
 ```cpp
 TextConsole{
     .node_id = "console",
-    .prompt = "> ",
+    .prompt = iroha::TextLiteral{"> "},
     .history = true,
     .multiline = false,
 }.on_submit(execute_command)
@@ -215,7 +217,7 @@ if (auto* console = find_node(root, "console").get<TextConsole>()) {
     console->error("Unknown component type.");
     console->important("A new session started.");
     console->note("Connected.");
-    console->markdown("**Welcome** to the console.");
+    console->markdown(iroha::TextLiteral{"**Welcome** to the console."});
 }
 ```
 

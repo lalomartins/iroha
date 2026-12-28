@@ -2,6 +2,8 @@
 
 Import `clockwork.ui` and use `clockwork::ui`. Builders are aggregate recipes. Set `.node_id` and use `find_node(root, id)` to retrieve a realized node's Entity, then `entity.get<NodeType>()` for its payload. `Component` is an alias for the type-erased `Node`.
 
+Human-facing builder fields take `iroha::Text`. Use a catalog key such as `"inventory.title"_t` or wrap verbatim content with `iroha::TextLiteral{value}`. Input values and node identifiers are strings.
+
 ## Containers and navigation
 
 | Node | Builder fields and operations |
@@ -19,8 +21,8 @@ Use `TabsContainer` for switching among peer views within the same screen. Use `
 
 ```cpp
 TabsContainer{.node_id = "panels", .children = {
-    Tab{.name = "Inventory", .child = InventoryView()},
-    Tab{.name = "Map", .child = MapView()},
+    Tab{.name = iroha::TextLiteral{"Inventory"}, .child = InventoryView()},
+    Tab{.name = iroha::TextLiteral{"Map"}, .child = MapView()},
 }}
 ```
 
@@ -30,9 +32,9 @@ Guide Row, Column and Table allocation with a `LayoutSizing` Payload: `SizingMod
 
 ```cpp
 Row{.children = {
-    SimpleText{.text = "Name"}.shrink(),
+    SimpleText{.text = iroha::TextLiteral{"Name"}}.shrink(),
     Input<>{}.grow(),
-    Button{.text = "Go"}.fixed(80.f),
+    Button{.text = iroha::TextLiteral{"Go"}}.fixed(80.f),
 }}
 ```
 
@@ -46,8 +48,8 @@ Every required node recipe accepts optional `.visible` (default `true`). Setting
 
 | Node | Builder fields and operations |
 |---|---|
-| `SimpleText` | `.text`, `.style = SimpleTextStyle::title` or another style such as `normal`, `strong`, `header1`, `caption`. `set_text(string)`. |
-| `RichText` | Markdown display node. Give initial/static content with `RichText{.markdown_source = "..."}`. Content is a separate `RichTextContent` payload with `.markdown_source`; update it with `.watch(selector, [](RichTextContent& content, const std::string& source) { content.markdown_source = source; })` or replace the payload with `RichTextContent{...}`. Tables and common GitHub Markdown formatting render; image syntax becomes alt text for now. Clicking a link emits `LinkClicked` on the node with its target in `url` instead of navigating. |
+| `SimpleText` | `.text`, `.style = SimpleTextStyle::title` or another style such as `normal`, `strong`, `header1`, `caption`. `set_text(Text)`. |
+| `RichText` | Markdown display node. Give initial/static content with `RichText{.markdown_source = iroha::TextLiteral{"..."}}`. Content is a separate `RichTextContent` payload with `.markdown_source`; update it with `.watch(selector, [](RichTextContent& content, const std::string& source) { content.markdown_source = iroha::TextLiteral{source}; })` or replace the payload with `RichTextContent{...}`. Tables and common GitHub Markdown formatting render; image syntax becomes alt text for now. Clicking a link emits `LinkClicked` on the node with its target in `url` instead of navigating. |
 | `Button` | `.text`, `.on_click` (`void()`), `.enabled`. `activate()` dispatches activation on a realized button. |
 | `IconButton` | `.icon = Icons::back` or `Icons::forward`, `.label`, `.on_click`, `.enabled`. Also has `activate()`. |
 | `Toggle`, `Checkbox` | `.value` (`bool`), `.on_change(bool)`, `set(bool)`. |

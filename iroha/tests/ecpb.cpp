@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <iostream>
 #include <memory>
@@ -7,6 +9,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 import iroha;
@@ -1265,8 +1268,48 @@ void hierarchy_state_events() {
 
 }
 
+void verify_localization() {
+    using namespace iroha;
+    constexpr char english[] = "locale: en\nmessages:\n  inventory.count: |\n    .input {$count :number}\n    .match $count\n    one {{One item}}\n    * {{Many items: {$count}}}\n";
+    constexpr unsigned char japanese[] = {'l','o','c','a','l','e',':',' ','j','a','\n',
+        'm','e','s','s','a','g','e','s',':',' ','{','t','e','s','t',':',' ','J','P','}','\n'};
+    auto catalogs = std::make_shared<Catalogs>();
+    catalogs->add_catalog(english);
+    catalogs->add_catalog(japanese);
+    catalogs->add_catalog_yaml("locale: fr\nmessages:\n  inventory.count: 'Articles : {$count :number}'\n");
+    const auto number = "inventory.count"_t(arg("count", 1));
+    check(std::holds_alternative<std::int64_t>(number.arguments().at("count")), "Number lost its type");
+    const auto singular = resolve_text(number, {"en", catalogs});
+    if (singular.value != "One item") {
+        for (const auto& diagnostic : singular.diagnostics) std::cerr << diagnostic << '\n';
+        throw std::runtime_error("MF2 plural selection failed: " + singular.value);
+    }
+    check(resolve_text(number, {"fr-CA", catalogs}).value.find("Articles") != std::string::npos,
+        "Regional locale did not fall back to French");
+    check(resolve_text("test"_t, {"ja", catalogs}).value == "JP", "Length-delimited catalog did not load");
+    check(resolve_text(TextLiteral{"{$not_a_pattern}"}).value == "{$not_a_pattern}", "Literal was formatted");
+    const auto fallback = "absent"_t(arg("name", "Ada")).fallback("Hello, {$name}!");
+    check(resolve_text(fallback).value.find("Ada") != std::string::npos, "Inline fallback did not bind arguments");
+    const auto missing = resolve_text("unknown"_t);
+    check(!missing.diagnostics.empty() && missing.value != "unknown", "Missing translation appeared resolved");
+    const auto broken = resolve_text("broken"_t.fallback("{$unbound}"));
+    check(!broken.diagnostics.empty(), "Formatting failure lost its diagnostic");
+
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("iroha-catalog-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(directory);
+    std::ofstream(directory / "de.yaml") << "locale: de\nmessages: {test: DE}\n";
+    std::ofstream(directory / "invalid.yaml") << "messages: [";
+    std::ofstream(directory / "ignored.txt") << "locale: en\nmessages: {test: ignored}\n";
+    auto report = catalogs->add_catalog_directory(directory);
+    std::filesystem::remove_all(directory);
+    check(report.loaded == 1 && report.diagnostics.size() == 1
+        && resolve_text("test"_t, {"de", catalogs}).value == "DE", "Catalog directory scanning failed");
+}
+
 int main() {
     try {
+        verify_localization();
         component_lifetimes();
         entity_methods();
         failed_creation();

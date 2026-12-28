@@ -38,7 +38,7 @@ void check(bool condition, const char* message) {
 
 void verify_native_interactions() {
     auto root = Node{Row{.children = {
-        Button{.text = "Action"},
+        Button{.text = iroha::TextLiteral{"Action"}},
         Slider{.value = 0.25f}
     }}}.create();
     auto children = iroha::get<iroha::Children>(root)->entities;
@@ -86,9 +86,9 @@ void verify_native_interactions() {
 
 void verify_input_events() {
     auto root = Node{Column{.children = {
-        SimpleText{.node_id = "label", .text = "Label"},
+        SimpleText{.node_id = "label", .text = iroha::TextLiteral{"Label"}},
         Input<>{.node_id = "input"},
-        Column{.node_id = "hidden", .visible = false, .children = {SimpleText{.text = "Hidden"}}},
+        Column{.node_id = "hidden", .visible = false, .children = {SimpleText{.text = iroha::TextLiteral{"Hidden"}}}},
     }}}.create();
     const auto label = find_node(root, "label");
     const auto input = find_node(root, "input");
@@ -148,9 +148,9 @@ void verify_input_events() {
 
 void verify_node_presentation() {
     auto root = Node{Column{.children = {
-        SimpleText{.node_id = "hidden-text", .visible = false, .text = "Hidden text"},
-        Button{.node_id = "hidden-button", .visible = false, .text = "Hidden button"},
-        SimpleText{.node_id = "default-text", .text = "Default visible"},
+        SimpleText{.node_id = "hidden-text", .visible = false, .text = iroha::TextLiteral{"Hidden text"}},
+        Button{.node_id = "hidden-button", .visible = false, .text = iroha::TextLiteral{"Hidden button"}},
+        SimpleText{.node_id = "default-text", .text = iroha::TextLiteral{"Default visible"}},
     }}}.create();
     {
         QWidget window;
@@ -205,7 +205,7 @@ void press(QWidget& widget, int key, Qt::KeyboardModifiers modifiers = Qt::NoMod
 
 void verify_native_console() {
     std::vector<std::string> submitted;
-    auto entity = Node{TextConsole{.prompt = "> ", .placeholder = "Command"}
+    auto entity = Node{TextConsole{.prompt = iroha::TextLiteral{"> "}, .placeholder = iroha::TextLiteral{"Command"}}
         .on_submit([&](std::string value) { submitted.push_back(std::move(value)); })
         .completion([](const std::string& value) {
             return std::vector<std::string>{value + " one", value + " two"};
@@ -216,8 +216,8 @@ void verify_native_console() {
         check(event.emitter == entity, "Wrong console link emitter");
         links.push_back(event.data->url);
     });
-    console->print("<b>literal</b>");
-    console->markdown("**bold**");
+    console->print(iroha::TextLiteral{"<b>literal</b>"});
+    console->markdown(iroha::TextLiteral{"**bold**"});
     {
         QWidget window;
         clockwork::qt::Host host(window);
@@ -232,13 +232,13 @@ void verify_native_console() {
             && !output->toPlainText().contains("**bold**"), "Console did not distinguish plain and Markdown output");
         auto bold = output->document()->find("bold");
         check(!bold.isNull() && bold.charFormat().fontWeight() >= QFont::Bold, "Markdown formatting was lost");
-        console->markdown("[Docs](https://example.com/docs)");
+        console->markdown(iroha::TextLiteral{"[Docs](https://example.com/docs)"});
         output->anchorClicked(QUrl("https://example.com/docs"));
         check(links == std::vector<std::string>{"https://example.com/docs"},
             "Console Markdown link did not emit LinkClicked");
-        console->warn("warning");
-        console->error("error");
-        console->note("note");
+        console->warn(iroha::TextLiteral{"warning"});
+        console->error(iroha::TextLiteral{"error"});
+        console->note(iroha::TextLiteral{"note"});
         check(output->toPlainText().contains("warning\nerror\nnote"), "Appended output not rendered");
         check(output->document()->find("warning").charFormat().foreground() !=
             output->document()->find("error").charFormat().foreground(), "Console warning and error styles were lost");
@@ -265,12 +265,12 @@ void verify_native_console() {
         check(editor->text() == "complete two", "Tab completion did not cycle");
         console->clear();
         check(output->toPlainText().isEmpty() && editor->text() == "complete two", "Clear changed input or left output");
-        for (int i = 0; i < 50; ++i) console->print("line " + std::to_string(i));
+        for (int i = 0; i < 50; ++i) console->print(iroha::TextLiteral{"line " + std::to_string(i)});
         check(output->verticalScrollBar()->maximum() > 0
             && output->verticalScrollBar()->value() == output->verticalScrollBar()->maximum(),
             "Console did not follow appended output");
         output->verticalScrollBar()->setValue(0);
-        console->print("another line");
+        console->print(iroha::TextLiteral{"another line"});
         check(output->verticalScrollBar()->value() == 0, "Console interrupted scrollback");
     }
     entity.destroy_tree();
@@ -302,7 +302,7 @@ void verify_native_console() {
 
 void verify_output_only_console() {
     for (bool multiline : {false, true}) {
-        auto entity = Node{TextConsole{.prompt = "> ", .multiline = multiline, .show_input = false}}.create();
+        auto entity = Node{TextConsole{.prompt = iroha::TextLiteral{"> "}, .multiline = multiline, .show_input = false}}.create();
         auto* console = entity.get<TextConsole>();
         {
             QWidget window;
@@ -312,7 +312,7 @@ void verify_output_only_console() {
             check(output && !window.findChild<QLineEdit*>() && !window.findChild<QPlainTextEdit*>()
                 && !window.findChild<QPushButton*>() && !window.findChild<QLabel*>(),
                 "Output-only console retained input controls");
-            console->print("Log message");
+            console->print(iroha::TextLiteral{"Log message"});
             check(output->toPlainText() == "Log message", "Output-only console did not append a log");
             console->clear();
             check(output->toPlainText().isEmpty(), "Output-only console did not clear its log");
@@ -323,11 +323,11 @@ void verify_output_only_console() {
 
 void verify_table() {
     int clicks = 0;
-    auto root = Node{Table{.headers = {"Name", "Description", "Quantity", "Action"}, .children = {
-        SimpleText{.node_id = "cell", .text = "Apple"},
-        SimpleText{.text = "A small ripe apple with red and green skin."},
-        Row{.children = {Input<int>{.value = 3, .min = 1, .max = 12}, SimpleText{.text = "/12"}}},
-        Button{.text = "Use", .on_click = [&] { ++clicks; }},
+    auto root = Node{Table{.headers = {iroha::TextLiteral{"Name"}, iroha::TextLiteral{"Description"}, iroha::TextLiteral{"Quantity"}, iroha::TextLiteral{"Action"}}, .children = {
+        SimpleText{.node_id = "cell", .text = iroha::TextLiteral{"Apple"}},
+        SimpleText{.text = iroha::TextLiteral{"A small ripe apple with red and green skin."}},
+        Row{.children = {Input<int>{.value = 3, .min = 1, .max = 12}, SimpleText{.text = iroha::TextLiteral{"/12"}}}},
+        Button{.text = iroha::TextLiteral{"Use"}, .on_click = [&] { ++clicks; }},
     }}}.create();
     {
         QWidget window;
@@ -346,7 +346,7 @@ void verify_table() {
         check(label && button && label->text() == "Apple", "Table cells missing");
         button->click();
         check(clicks == 1, "Table cell button did not activate");
-        find_node(root, "cell").update<SimpleText>([](SimpleText& text) { text.set_text("Pear"); });
+        find_node(root, "cell").update<SimpleText>([](SimpleText& text) { text.set_text(iroha::TextLiteral{"Pear"}); });
         check(label->text() == "Pear", "Table cell did not refresh");
     }
     root.destroy_tree();
@@ -355,14 +355,14 @@ void verify_table() {
 void verify_layout_sizing() {
     auto root = Node{Column{.children = {
         Row{.node_id = "sizing-row", .children = {
-            SimpleText{.node_id = "fixed-cell", .text = "Fixed"}.fixed(120.f),
-            SimpleText{.node_id = "min-cell", .text = "Min"}.shrink(),
-            SimpleText{.node_id = "grow-cell", .text = "Grow"}.grow(),
-            SimpleText{.node_id = "weight-cell", .text = "Weight"}.grow(2.f),
+            SimpleText{.node_id = "fixed-cell", .text = iroha::TextLiteral{"Fixed"}}.fixed(120.f),
+            SimpleText{.node_id = "min-cell", .text = iroha::TextLiteral{"Min"}}.shrink(),
+            SimpleText{.node_id = "grow-cell", .text = iroha::TextLiteral{"Grow"}}.grow(),
+            SimpleText{.node_id = "weight-cell", .text = iroha::TextLiteral{"Weight"}}.grow(2.f),
         }},
-        Table{.headers = {"Label", "Fixed", "Value"}, .children = {
-            SimpleText{.node_id = "table-shrink", .text = "Name"}.shrink(),
-            SimpleText{.node_id = "table-fixed", .text = "Placeholder"}.fixed(90.f),
+        Table{.headers = {iroha::TextLiteral{"Label"}, iroha::TextLiteral{"Fixed"}, iroha::TextLiteral{"Value"}}, .children = {
+            SimpleText{.node_id = "table-shrink", .text = iroha::TextLiteral{"Name"}}.shrink(),
+            SimpleText{.node_id = "table-fixed", .text = iroha::TextLiteral{"Placeholder"}}.fixed(90.f),
             Input<>{.value = "Ferry"},
         }},
     }}}.create();
@@ -404,7 +404,7 @@ void verify_box() {
     int clicks = 0;
     auto root = Node{Box{.border_color = 0xFF123456, .border_width = 4, .border_radius = 12,
         .background_color = 0x80445566,
-        .child = Button{.node_id = "child", .text = "Wrapped", .on_click = [&] { ++clicks; }}}}.create();
+        .child = Button{.node_id = "child", .text = iroha::TextLiteral{"Wrapped"}, .on_click = [&] { ++clicks; }}}}.create();
     {
         QWidget window;
         clockwork::qt::Host host(window);
@@ -429,7 +429,7 @@ void verify_box() {
 }
 
 void verify_rich_text() {
-    auto static_entity = Node{RichText{.node_id = "static-rich-text", .markdown_source = "# Static heading"}}.create();
+    auto static_entity = Node{RichText{.node_id = "static-rich-text", .markdown_source = iroha::TextLiteral{"# Static heading"}}}.create();
     {
         QWidget window;
         clockwork::qt::Host host(window);
@@ -445,13 +445,13 @@ void verify_rich_text() {
     static_entity.destroy_tree();
     auto entity = Node{RichText{.node_id = "rich-text"}}.create();
     entity.set(RichTextContent{.markdown_source =
-        "# Heading\n\n"
+        iroha::TextLiteral{"# Heading\n\n"
         "A **bold** statement with <em>raw HTML</em>.\n\n"
         "| Item | Count |\n"
         "| --- | ---: |\n"
         "| Rope | 2 |\n\n"
         "[Ferry](https://example.com/ferry)\n\n"
-        "![Local image](missing.png)\n"});
+        "![Local image](missing.png)\n"}});
     std::vector<std::string> links;
     entity.listen<LinkClicked>([&](const iroha::Event<LinkClicked>& event) {
         check(event.emitter == entity && event.receiver == entity, "Wrong RichText link event route");
@@ -494,7 +494,7 @@ void verify_rich_text() {
         browser->anchorClicked(QUrl("https://example.com/ferry"));
         check(links == std::vector<std::string>{"https://example.com/ferry"},
             "RichText link click did not emit LinkClicked with its URL");
-        entity.set(RichTextContent{.markdown_source = "## Updated\n\nLive *editing*."});
+        entity.set(RichTextContent{.markdown_source = iroha::TextLiteral{"## Updated\n\nLive *editing*."}});
         const auto updated = browser->toPlainText();
         check(updated.contains("Updated") && updated.contains("Live editing.")
             && !updated.contains("Heading"), "RichText did not refresh when content changed");
@@ -584,8 +584,8 @@ void verify_gallery_rich_text() {
 
 void verify_tabs() {
     auto root = Node{TabsContainer{.children = {
-        Tab{.node_id = "common", .name = "Common controls", .child = SimpleText{.text = "Controls"}},
-        Tab{.node_id = "console-tab", .name = "Console", .title = SimpleText{.text = "Custom title"},
+        Tab{.node_id = "common", .name = iroha::TextLiteral{"Common controls"}, .child = SimpleText{.text = iroha::TextLiteral{"Controls"}}},
+        Tab{.node_id = "console-tab", .name = iroha::TextLiteral{"Console"}, .title = SimpleText{.text = iroha::TextLiteral{"Custom title"}},
             .child = TextConsole{.node_id = "console"}},
     }}}.create();
     const auto common = find_node(root, "common");
@@ -607,14 +607,14 @@ void verify_tabs() {
         auto* header = qobject_cast<QLabel*>(native->tabBar()->tabButton(1, QTabBar::LeftSide));
         check(header && header->text() == "Custom title", "Native custom tab title missing");
         auto* output = native->widget(1)->findChild<QTextBrowser*>();
-        console.get<TextConsole>()->print("While hidden");
+        console.get<TextConsole>()->print(iroha::TextLiteral{"While hidden"});
         native->setCurrentIndex(1);
         check(root.get<TabsContainer>()->selected == 1 && selections == 1 && output
             && output->toPlainText().contains("While hidden"), "Tab interaction or hidden content refresh failed");
         check(select_tab(root, 0) && native->currentIndex() == 0 && selections == 2,
             "Model selection did not update the native tabs");
-        common.set(Name{"Renamed"});
-        title.update<SimpleText>([](SimpleText& text) { text.set_text("Changed title"); });
+        common.set(Name{iroha::TextLiteral{"Renamed"}});
+        title.update<SimpleText>([](SimpleText& text) { text.set_text(iroha::TextLiteral{"Changed title"}); });
         check(native->tabText(0) == "Renamed" && header->text() == "Changed title", "Tab label refresh failed");
         console_tab.set(TabTitle{});
         check(native->tabText(1) == "Console" && !native->tabBar()->tabButton(1, QTabBar::LeftSide),
@@ -623,6 +623,30 @@ void verify_tabs() {
     root.destroy_tree();
 }
 
+}
+
+void verify_localized_hosts() {
+    using namespace iroha;
+    using namespace clockwork::ui;
+    auto catalogs = std::make_shared<Catalogs>();
+    catalogs->add_catalog_yaml("locale: en\nmessages: {title: Inventory}\n");
+    catalogs->add_catalog_yaml("locale: fr\nmessages: {title: Inventaire}\n");
+    auto world = World::create();
+    world.add(LocaleConfig{"en", catalogs});
+    const auto root = Node{SimpleText{.text = "title"_t}}.create();
+    root.set_world(world);
+    {
+        QWidget english, french;
+        clockwork::qt::Host first{english};
+        clockwork::qt::Host second{french, LocaleConfig{"fr", catalogs}};
+        first.set_root(root);
+        second.set_root(root);
+        check(english.findChild<QLabel*>()->text() == "Inventory"
+            && french.findChild<QLabel*>()->text() == "Inventaire", "Hosts did not resolve the same node independently");
+        check(root.get<SimpleText>()->text == "title"_t, "Realization resolved text in place");
+    }
+    root.destroy();
+    world.destroy();
 }
 
 int main(int argc, char** argv) {
@@ -640,6 +664,7 @@ int main(int argc, char** argv) {
         verify_rich_text();
         verify_gallery_rich_text();
         verify_tabs();
+        verify_localized_hosts();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

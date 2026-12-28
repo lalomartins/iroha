@@ -2,6 +2,7 @@ module;
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 export module clockwork.qt;
 
@@ -18,7 +19,7 @@ export namespace clockwork::qt {
 // The window must outlive its host and have no layout when the host is created.
 class Host {
 public:
-    explicit Host(QWidget& window);
+    explicit Host(QWidget& window, std::optional<iroha::LocaleConfig> locale = {});
     ~Host();
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -34,6 +35,7 @@ private:
     iroha::Entity root_ = iroha::Entity::None;
     iroha::ObserverId observer_ = 0;
     bool owns_root_ = false;
+    std::optional<iroha::LocaleConfig> locale_;
 };
 
 }

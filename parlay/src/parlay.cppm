@@ -10,9 +10,11 @@ module;
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,15 +52,14 @@ using TextBehavior = iroha::Behavior<std::string(const Context&)>;
 using Condition = iroha::Behavior<bool(const Context&)>;
 using Effect = iroha::Behavior<void(Context&)>;
 
-class Text {
+class FallbackPattern {
 public:
-    Text() = default;
-    Text(const char* text) : literal_(text) {}
-    Text(std::string text) : literal_(std::move(text)) {}
+    FallbackPattern(const char* text) : literal_(text) {}
+    FallbackPattern(std::string text) : literal_(std::move(text)) {}
 
     template <typename F>
         requires std::constructible_from<TextBehavior, F>
-    Text(F&& behavior) : behavior_(std::forward<F>(behavior)) {}
+    FallbackPattern(F&& behavior) : behavior_(std::forward<F>(behavior)) {}
 
     [[nodiscard]] std::string evaluate(const Context& context) const {
         return behavior_ ? behavior_(context) : literal_;
@@ -75,7 +76,9 @@ enum class MessageKind { dialogue, narration, action };
 // Values used at authoring time. The interaction factory freezes the tree.
 struct Node {
     NodeKind kind = NodeKind::group;
-    Text text;
+    std::string id;
+    std::optional<FallbackPattern> pattern;
+    std::vector<iroha::Behavior<iroha::TextArgument(const Context&)>> bindings;
     std::vector<Node> children;
     std::string actor_name;
     std::optional<std::string> category_name;
@@ -85,6 +88,40 @@ struct Node {
     std::vector<Effect> effects;
     std::string destination;
     MessageKind choice_kind = MessageKind::action;
+
+    template <typename Self>
+    decltype(auto) fallback(this Self&& self, FallbackPattern pattern) {
+        self.pattern = std::move(pattern);
+        return std::forward<Self>(self);
+    }
+
+    template <typename Self, typename T>
+    decltype(auto) bind(this Self&& self, std::string name, T value) {
+        if constexpr (std::invocable<const T&, const Context&>) {
+            self.bindings.emplace_back([name = std::move(name), value = std::move(value)](const Context& ctx) {
+                return iroha::arg(name, value(ctx));
+            });
+        } else {
+            self.bindings.emplace_back([argument = iroha::arg(std::move(name), value)](const Context&) {
+                return argument;
+            });
+        }
+        return std::forward<Self>(self);
+    }
+
+    template <typename Self>
+    decltype(auto) then(this Self&& self, std::initializer_list<Node> children) {
+        self.children = children;
+        return std::forward<Self>(self);
+    }
+
+    template <typename Self, typename Child>
+        requires std::same_as<std::remove_cvref_t<Child>, Node>
+    decltype(auto) then(this Self&& self, Child&& child) {
+        self.children.clear();
+        self.children.push_back(std::forward<Child>(child));
+        return std::forward<Self>(self);
+    }
 
     template <typename Self>
     decltype(auto) needs(this Self&& self, Condition condition, std::optional<std::string> label = {}) {
@@ -131,26 +168,46 @@ inline Node node(std::string name, std::initializer_list<Node> children) {
     return node(children).anchor(std::move(name));
 }
 
-inline Node line(Text text, std::initializer_list<Node> children = {}) {
-    return {.kind = NodeKind::dialogue, .text = std::move(text), .children = children, .actor_name = "npc"};
+inline Node line(std::string id, std::initializer_list<Node> children = {}) {
+    return {.kind = NodeKind::dialogue, .id = std::move(id), .children = children, .actor_name = "npc"};
 }
 
-inline Node narration(Text text, std::initializer_list<Node> children = {}) {
-    return {.kind = NodeKind::narration, .text = std::move(text), .children = children, .actor_name = "narrator"};
+inline Node say(std::string id, std::string actor = "npc") {
+    return line(std::move(id)).actor(std::move(actor));
 }
 
-inline Node action(Text text, std::initializer_list<Node> children = {}) {
-    return {.kind = NodeKind::action, .text = std::move(text), .children = children, .actor_name = "player"};
+inline Node narration(std::string id, std::initializer_list<Node> children = {}) {
+    return {.kind = NodeKind::narration, .id = std::move(id), .children = children, .actor_name = "narrator"};
 }
 
-inline Node choice(Text text, std::initializer_list<Node> children = {}) {
-    return {.kind = NodeKind::choice, .text = std::move(text), .children = children, .actor_name = "player"};
+inline Node action(std::string id, std::initializer_list<Node> children = {}) {
+    return {.kind = NodeKind::action, .id = std::move(id), .children = children, .actor_name = "player"};
 }
 
-inline Node reply(Text text, std::initializer_list<Node> children = {}) {
-    auto result = choice(std::move(text), children);
+inline Node choice(std::string id, std::initializer_list<Node> children = {}) {
+    return {.kind = NodeKind::choice, .id = std::move(id), .children = children, .actor_name = "player"};
+}
+
+inline Node reply(std::string id, std::initializer_list<Node> children = {}) {
+    auto result = choice(std::move(id), children);
     result.choice_kind = MessageKind::dialogue;
     return result;
+}
+
+inline Node line(std::string id, FallbackPattern fallback, std::initializer_list<Node> children = {}) {
+    return line(std::move(id), children).fallback(std::move(fallback));
+}
+inline Node narration(std::string id, FallbackPattern fallback, std::initializer_list<Node> children = {}) {
+    return narration(std::move(id), children).fallback(std::move(fallback));
+}
+inline Node action(std::string id, FallbackPattern fallback, std::initializer_list<Node> children = {}) {
+    return action(std::move(id), children).fallback(std::move(fallback));
+}
+inline Node choice(std::string id, FallbackPattern fallback, std::initializer_list<Node> children = {}) {
+    return choice(std::move(id), children).fallback(std::move(fallback));
+}
+inline Node reply(std::string id, FallbackPattern fallback, std::initializer_list<Node> children = {}) {
+    return reply(std::move(id), children).fallback(std::move(fallback));
 }
 
 inline Node effect(Effect behavior) {
@@ -171,6 +228,7 @@ inline Node yield_turn(std::string actor) {
 struct InteractionOptions {
     std::optional<std::string> category;
     Effect setup;
+    std::optional<std::string> localization_scope;
 };
 
 using ChoiceId = std::uint64_t;
@@ -179,7 +237,7 @@ enum class Status { running, awaiting_advance, awaiting_choice, yielded, complet
 
 struct Message {
     MessageKind kind;
-    std::string text;
+    iroha::Text text;
     std::string actor_name;
     Entity actor;
     std::optional<std::string> category;
@@ -190,7 +248,7 @@ struct Choice {
     ChoiceId id;
     Message message;
     bool available;
-    std::optional<std::string> condition_label;
+    std::optional<iroha::Text> condition_label;
     bool operator==(const Choice&) const = default;
 };
 
@@ -242,6 +300,7 @@ struct Program {
 
     std::vector<Node> source;
     InteractionOptions options;
+    std::string localization_scope;
     std::vector<Instruction> instructions;
     std::map<std::string, Position, std::less<>> anchors;
     Position entry = finished;
@@ -338,8 +397,23 @@ struct Runtime {
     return !node.predicate || node.predicate(ctx);
 }
 
-[[nodiscard]] Message message(const Node& node, MessageKind kind, const Context& ctx) {
-    return {kind, node.text.evaluate(ctx), node.actor_name, ctx.actor(node.actor_name), node.category_name};
+[[nodiscard]] Message message(const Program& program, const Node& node, MessageKind kind, const Context& ctx) {
+    auto text = iroha::Text::catalog(program.localization_scope + "." + node.id);
+    if (node.pattern) text = text.fallback(node.pattern->evaluate(ctx));
+    for (const auto& bind : node.bindings) text = text(bind(ctx));
+    return {kind, std::move(text), node.actor_name, ctx.actor(node.actor_name), node.category_name};
+}
+
+void validate_text_ids(const std::vector<Node>& nodes, std::set<std::string>& ids) {
+    for (const auto& node : nodes) {
+        if (node.kind == NodeKind::dialogue || node.kind == NodeKind::narration
+            || node.kind == NodeKind::action || node.kind == NodeKind::choice) {
+            if (node.id.empty() || !ids.insert(node.id).second) {
+                throw std::invalid_argument("Empty or duplicate interaction text node ID: " + node.id);
+            }
+        }
+        validate_text_ids(node.children, ids);
+    }
 }
 
 [[nodiscard]] bool terminal(Status status) {
@@ -408,7 +482,12 @@ void present_menu(Execution& run, Position position) {
         const auto& node = *run.program->instructions[target].node;
         const auto available = permitted(node, ctx);
         if (!active(run)) return;
-        view.choices.push_back({allocate_choice_id(), message(node, node.choice_kind, ctx), available, node.condition_label});
+        std::optional<iroha::Text> condition;
+        if (node.condition_label) {
+            condition = iroha::Text::catalog(run.program->localization_scope + "." + node.id + ".condition")
+                .fallback(*node.condition_label);
+        }
+        view.choices.push_back({allocate_choice_id(), message(*run.program, node, node.choice_kind, ctx), available, std::move(condition)});
         if (!active(run)) return;
     }
     run.menu = position;
@@ -460,7 +539,7 @@ void run_until_boundary(const std::shared_ptr<Execution>& execution) {
         case NodeKind::action: {
             const auto kind = node.kind == NodeKind::dialogue ? MessageKind::dialogue
                 : node.kind == NodeKind::narration ? MessageKind::narration : MessageKind::action;
-            auto presented = message(node, kind, ctx);
+            auto presented = message(*run.program, node, kind, ctx);
             if (active(run)) publish(run, {.definition = run.view.definition, .status = Status::awaiting_advance,
                 .message = std::move(presented)});
             return;
@@ -564,6 +643,10 @@ struct InteractionDefinition {
     auto program = std::make_shared<detail::Program>();
     program->source = nodes;
     program->options = std::move(options);
+    program->localization_scope = program->options.localization_scope.value_or("interactions." + name);
+    if (program->localization_scope.empty()) throw std::invalid_argument("Localization scope cannot be empty");
+    std::set<std::string> ids;
+    detail::validate_text_ids(program->source, ids);
     detail::Compiler compiler(*program);
     program->entry = compiler.sequence(program->source, detail::finished);
     compiler.resolve_jumps();

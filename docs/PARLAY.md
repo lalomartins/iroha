@@ -29,17 +29,17 @@ import parlay;
 using namespace parlay;
 
 const auto greeting = interaction("greeting", {
-    narration("Someone knocks at the door."),
-    line("Hello there!"),
+    narration("someone-knocks-at-the", "Someone knocks at the door."),
+    line("hello-there", "Hello there!"),
     node({
-        reply("Who are you?", {
-            line("A travelling merchant."),
-            reply("What are you selling?", {line("Maps and supplies.")}),
-            reply("Never mind."),
+        reply("who-are-you", "Who are you?", {
+            line("a-travelling-merchant", "A travelling merchant."),
+            reply("what-are-you-selling", "What are you selling?", {line("maps-and-supplies", "Maps and supplies.")}),
+            reply("never-mind", "Never mind."),
         }),
-        choice("Close the door", {end()}),
+        choice("close-the-door", "Close the door", {end()}),
     }),
-    line("Safe travels."),
+    line("safe-travels", "Safe travels."),
 });
 ```
 
@@ -51,13 +51,15 @@ An ordinary line, narration, or action presents a message and awaits acknowledgm
 
 ## Dialogue, narration and action
 
+Give each text-bearing step a unique identifier within the interaction. Parlay derives its catalog key from `interactions.<name>` and that identifier. Set `InteractionOptions::localization_scope` to override the prefix. The fallback is optional, and `.bind(name, value)` can supply either a constant or a callable evaluated with the running context. See [Localization](LOCALIZATION.md) for catalog setup and presentation.
+
 | Builder | Meaning |
 |---|---|
-| `line(text, children)` | Dialogue, attributed to `npc` by default |
-| `narration(text, children)` | Narration, attributed to `narrator` by default |
-| `action(text, children)` | A contextual action presented for acknowledgment, attributed to `player` |
-| `choice(text, children)` | A selectable action, attributed to `player` |
-| `reply(text, children)` | A selectable spoken line, attributed to `player` |
+| `line(id, [fallback,] children)` | Dialogue, attributed to `npc` by default |
+| `narration(id, [fallback,] children)` | Narration, attributed to `narrator` by default |
+| `action(id, [fallback,] children)` | A contextual action presented for acknowledgment, attributed to `player` |
+| `choice(id, [fallback,] children)` | A selectable action, attributed to `player` |
+| `reply(id, [fallback,] children)` | A selectable spoken line, attributed to `player` |
 
 The fluent `.actor("guide")` modifier attributes a step to a named actor. `.category("trade")` attaches application metadata. A choice label is presented as an alternative, and selecting it executes its effects and children. Applications can use its semantic kind to decide whether to echo a selected line as dialogue.
 
@@ -76,21 +78,21 @@ struct LocalState {
 };
 
 const auto trading = interaction("trade", {
-    narration([](const Context& ctx) {
+    narration("dynamic-1", [](const Context& ctx) {
         return "Welcome, " + ctx.session.get<LocalState>()->name;
     }),
-    line([](const Context& ctx) {
+    line("dynamic-2", [](const Context& ctx) {
         return "You have " + std::to_string(ctx.player.get<Inventory>()->gold) + " gold.";
     }),
-    choice("Buy a map", {
+    choice("buy-a-map", "Buy a map", {
         effect([](Context& ctx) {
             ctx.player.update<Inventory>([](Inventory& inventory) { inventory.gold -= 2; });
         }),
-        line("Here's your map.").actor("merchant"),
+        line("here-s-your-map", "Here's your map.").actor("merchant"),
     }).needs("Two gold", [](const Context& ctx) {
         return ctx.player.get<Inventory>()->gold >= 2;
     }).category("trade"),
-    choice("Leave"),
+    choice("leave", "Leave"),
 }, {
     .category = "market",
     .setup = [](Context& ctx) { ctx.session.add(LocalState{"Bob"}); },
@@ -108,11 +110,11 @@ The `setup` Behavior runs once per session, before its first step. Local state c
 ```cpp
 auto loop = interaction("check", {
     node("questions", {
-        reply("Ask another question", {
-            line("Of course."),
+        reply("ask-another-question", "Ask another question", {
+            line("of-course", "Of course."),
             jump("questions"),
         }),
-        choice("Leave", {end()}),
+        choice("leave-2", "Leave", {end()}),
     }),
 });
 ```

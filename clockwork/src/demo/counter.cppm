@@ -28,12 +28,12 @@ const auto CounterDemo = Composite<CounterState>{
             .watch(
                 Count{},
                 [](SimpleText& target, int count) {
-                    target.set_text(
-                        "Button clicked " + std::to_string(count) + " times");
+                    target.set_text(iroha::Text::catalog("clockwork.counter.clicks")(iroha::arg("count", count))
+                        .fallback("Button clicked {$count :number} times"));
                 }),
             Button{
                 .node_id = "increment",
-                .text = "Increment",
+                .text = iroha::Text::catalog("clockwork.counter.increment").fallback("Increment"),
                 .on_click = [context] {
                     context.update([](CounterState& current) {
                         ++current.count;
@@ -49,7 +49,7 @@ const auto CounterDemo = Composite<CounterState>{
                     } else if (target.empty()) {
                         target.set_child(Button{
                             .node_id = "reset",
-                            .text = "Reset",
+                            .text = iroha::TextLiteral{"Reset"},
                             .on_click = [context] {
                                 context.emit(CounterState{});
                             },
