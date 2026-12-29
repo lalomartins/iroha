@@ -748,17 +748,21 @@ void world_clock_time_and_tickers() {
     using namespace std::chrono;
     Entity clock = create_entity();
     auto& component = create_component<WorldClock>(clock);
+    const auto access = clock.trait<Clock>();
+    check(access && access->elapsed.get() == WorldTime::zero() && !access->paused,
+        "Clock Trait did not expose initial state");
     check(component.get<WorldClockState>() && now(clock) == WorldTime::zero()
         && !timestamp(clock), "WorldClock did not start at zero");
     const auto epoch = sys_days{year{772} / March / 27} + hours{9};
-    set_epoch(clock, WorldTimestamp{epoch});
-    check(timestamp(clock) == WorldTimestamp{epoch}, "WorldClock epoch incorrect");
+    access->epoch = WorldTimestamp{epoch};
+    check(access->timestamp.get() == WorldTimestamp{epoch} && timestamp(clock) == access->timestamp.get(),
+        "WorldClock epoch incorrect");
 
     int minutes_seen = 0;
     int second_minutes_listener = 0;
     std::vector<WorldTime> hour_times;
     std::vector<WorldTime> half_hour_times;
-    const auto minute = ticker(clock, minutes{1}, [&](const Event<Tick>& event) {
+    const auto minute = access->ticker(minutes{1}, [&](const Event<Tick>& event) {
         check(event.emitter == clock && event.receiver == clock && event.data->time == now(clock),
             "Ticker did not deliver at its exact deadline");
         ++minutes_seen;
@@ -777,7 +781,7 @@ void world_clock_time_and_tickers() {
     listen<TimeScaleChanged>(clock, [&](const Event<TimeScaleChanged>& event) {
         speeds.push_back(*event.data);
     });
-    set_time_scale(clock, 2.0);
+    access->time_scale = 2.0;
     advance_clock(clock, minutes{30});
     check(now(clock) == hours{1} && minutes_seen == 60 && second_minutes_listener == 60,
         "Scaled advance or repeated ticker listeners incorrect");
@@ -785,7 +789,7 @@ void world_clock_time_and_tickers() {
         half_hour_times == std::vector<WorldTime>{minutes{30}}, "Ticker offsets incorrect");
     check(timestamp(clock) == WorldTimestamp{epoch + hours{1}}, "WorldClock timestamp did not advance");
 
-    set_paused(clock, true);
+    access->paused = true;
     advance_clock(clock, hours{5});
     check(now(clock) == hours{1} && minutes_seen == 60, "Paused clock advanced");
     set_paused(clock, false);
@@ -1126,11 +1130,13 @@ void entity_registries() {
     check(player.is_alive() && player.world() == world && !player.get<Parent>(),
         "Entity creation did not establish the World reference independently of hierarchy");
 
-    register_entity(world, "player", player);
+    const auto registry = world.trait<NamedEntities>();
+    check(registry.has_value(), "World factory omitted the NamedEntities Trait");
+    registry->insert("player", player);
     auto other_player = Entity::create_named(other_world, "player");
     check(other_player.is_alive() && other_player.world() == other_world,
         "Named entity creation omitted its World reference");
-    check(find_entity(player.world(), "player") == player && find_entity(other_world, "player") == other_player,
+    check(registry->find("player") == player && find_entity(other_world, "player") == other_player,
         "Named lookup crossed registry boundaries");
     auto name = std::string{"alias"};
     register_entity(world, name, player);
@@ -1206,6 +1212,8 @@ void verify_history() {
     const auto history = Entity::create();
     const auto target = Entity::create();
     history.add<History>();
+    const auto access = history.trait<HistoryAccess>();
+    check(access.has_value(), "History did not expose its Trait");
     int changes = 0;
     history.observe<HistoryState>([&](const StateEvent<HistoryState>& event) {
         check(event.data->current->entries == inspect_history(history).entries, "History event is not committed");
@@ -1213,9 +1221,10 @@ void verify_history() {
     });
     pop_history(history);
     check(!history.component<History>()->call<&History::inspect>().current() && changes == 0, "Empty history changed");
-    replace_history(history, {"home"});
-    push_history(history, {"details", target});
-    check(inspect_history(history).current() == HistoryEntry{"details", target}, "History push lost entry");
+    access->replace({"home"});
+    access->push({"details", target});
+    check(access->current.get() == HistoryEntry{"details", target} &&
+        access->state.get() == inspect_history(history), "History push lost entry");
     replace_history(history, {"details", target});
     replace_history(history, {"other"});
     check(inspect_history(history).entries.size() == 2, "Replace changed depth");

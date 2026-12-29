@@ -20,6 +20,33 @@ struct TutorialState {
     int gold = 0;
 };
 
+struct TutorialProgress : iroha::Trait<TutorialProgress> {
+    int read_gold() const { return call<&TutorialProgress::read_gold>(); }
+    void write_gold(int value) const { call<&TutorialProgress::write_gold>(value); }
+    iroha::Property<int, &TutorialProgress::read_gold, &TutorialProgress::write_gold> gold{*this};
+};
+
+struct TutorialProgressComponent {
+    iroha::Behavior<int(const iroha::Component&)> read_gold;
+    iroha::Behavior<void(const iroha::Component&, int)> write_gold;
+};
+
+void setup_tutorial(Context& ctx) {
+    if (!iroha::find_component_definition<TutorialProgressComponent>()) {
+        iroha::define(iroha::ComponentDefinition<TutorialProgressComponent>{
+            .behaviors = {
+                .read_gold = [](const iroha::Component& self) { return self.shared<TutorialState>()->gold; },
+                .write_gold = [](const iroha::Component& self, int value) { self.shared<TutorialState>()->gold = value; },
+            },
+            .shared = {iroha::require_payload<TutorialState>()},
+            .implements = {iroha::implement<TutorialProgress>()
+                .bind<&TutorialProgress::read_gold, &TutorialProgressComponent::read_gold>()
+                .bind<&TutorialProgress::write_gold, &TutorialProgressComponent::write_gold>()},
+        });
+    }
+    ctx.session.add<TutorialProgressComponent>();
+}
+
 struct FadeRequested { float duration; };
 
 Entity readme_example() {
@@ -39,6 +66,7 @@ Entity readme_example() {
 }
 
 Entity simple_example() {
+    const auto gold = [](const Context& ctx) { return ctx.session.trait<TutorialProgress>()->gold.get(); };
     return interaction("simple", {
         narration("this-tutorial-introduces-branching-dialogue", "This tutorial introduces branching dialogue, effects, dynamic text, conditions and jumps. "
                   "Try it while reading the example source."),
@@ -70,35 +98,35 @@ Entity simple_example() {
         }),
         node({
             narration("conditions-can-control-whether-a", "Conditions can control whether a node runs or a choice is available. Start with five gold."),
-            effect([](Context& ctx) { ctx.session.get<TutorialState>()->gold = 5; }),
+            effect([](Context& ctx) { ctx.session.trait<TutorialProgress>()->gold = 5; }),
         }),
         node("gold check", {
             narration("the-following-choices-depend-on", "The following choices depend on how much gold you have."),
             reply("enough-gold", "Wow, I have {$gold :number} gold!", {
                 line("you-can-buy-an-item", "You can buy an item!"),
                 line("you-can-buy-a-weapon", "You can buy a weapon!"),
-            }).bind("gold", [](const Context& ctx) { return ctx.session.get<TutorialState>()->gold; })
-                .needs("More than five gold", [](const Context& ctx) { return ctx.session.get<TutorialState>()->gold > 5; }),
+            }).bind("gold", gold)
+                .needs("More than five gold", [gold](const Context& ctx) { return gold(ctx) > 5; }),
             reply("too-little-gold", "I have only {$gold :number} gold!", {
                 line("you-can-t-buy-an", "You can't buy an item!"),
-            }).bind("gold", [](const Context& ctx) { return ctx.session.get<TutorialState>()->gold; })
-                .needs("Five gold or less", [](const Context& ctx) { return ctx.session.get<TutorialState>()->gold <= 5; }),
+            }).bind("gold", gold)
+                .needs("Five gold or less", [gold](const Context& ctx) { return gold(ctx) <= 5; }),
         }),
         node({
             narration("jumps-return-to-a-named", "Jumps return to a named anchor. Try changing your gold and visiting the check again."),
             reply("please-give-me-gold", "Please give me gold", {
                 line("sure", "Sure!"),
-                effect([](Context& ctx) { ++ctx.session.get<TutorialState>()->gold; }),
+                effect([gold](Context& ctx) { ctx.session.trait<TutorialProgress>()->gold = gold(ctx) + 1; }),
                 jump("gold check"),
             }),
             reply("here-have-some-gold", "Here, have some gold", {
                 line("thanks-2", "Thanks!"),
-                effect([](Context& ctx) { --ctx.session.get<TutorialState>()->gold; }),
+                effect([gold](Context& ctx) { ctx.session.trait<TutorialProgress>()->gold = gold(ctx) - 1; }),
                 jump("gold check"),
             }),
             choice("i-m-done", "I'm done", {narration("thanks-for-playing", "Thanks for playing!")}),
         }),
-    }, {.category = "tutorial", .setup = [](Context& ctx) { ctx.session.add(TutorialState{}); }});
+    }, {.category = "tutorial", .setup = setup_tutorial});
 }
 
 struct PlayerState { int bread = 0; bool hungry = true; };
@@ -140,11 +168,12 @@ void show_message(const Message& message) {
 // This host reads the current snapshot and issues commands. The library has no
 // dependency on this loop, and another presentation can attach to the session.
 int run(Entity session) {
+    const auto runner = session.trait<Session>().value();
     session.listen<FadeRequested>([](const iroha::Event<FadeRequested>& event) {
         std::cout << "[fadeUp(" << event.data->duration << ")]\n";
     });
     for (;;) {
-        const auto state = *session.get<InteractionState>();
+        const auto state = runner.state.get();
         if (state.status == Status::completed) return 0;
         if (state.status == Status::cancelled) return 0;
         if (state.status == Status::failed) {
@@ -168,18 +197,18 @@ int run(Entity session) {
         }
         std::string input;
         if (!std::getline(std::cin, input) || input == "q") {
-            (void)cancel(session);
+            (void)runner.cancel();
             continue;
         }
         if (state.status != Status::awaiting_choice) {
-            (void)advance(session);
+            (void)runner.advance();
         } else if (input == "r") {
-            (void)refresh_choices(session);
+            (void)runner.refresh_choices();
         } else {
             std::size_t index = 0;
             const auto result = std::from_chars(input.data(), input.data() + input.size(), index);
             if (result.ec != std::errc{} || result.ptr != input.data() + input.size()
-                || index == 0 || index > state.choices.size() || !choose(session, state.choices[index - 1].id)) {
+                || index == 0 || index > state.choices.size() || !runner.choose(state.choices[index - 1].id)) {
                 std::cout << "Invalid or unavailable choice.\n";
             }
         }
@@ -199,7 +228,7 @@ int main(int argc, char** argv) {
     player.add(PlayerState{});
     auto npc = Entity::create_named(world, "quartermaster");
     auto definition = example == "simple" ? simple_example() : example == "readme" ? readme_example() : quartermaster_example();
-    auto session = start_interaction(definition, {.player = player, .npc = npc});
+    auto session = definition.trait<Interaction>()->start({.player = player, .npc = npc});
     const auto result = run(session);
     session.destroy();
     definition.destroy();

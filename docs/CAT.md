@@ -386,6 +386,8 @@ The helpers manage the shared WorldRef Payload internally. Setting a World does 
 
 ## Named entities
 
+Use `world.trait<NamedEntities>()` to look up or register names through the World's registry. `registry->insert(name, entity)` sets the mapping, and `registry->find(name)` returns `Entity::None` for missing or destroyed entries.
+
 An EntityRegistry associates string names with Entity handles. Each world created by `World::create()` has its own registry, so different worlds can use the same names.
 
 ```cpp
@@ -402,9 +404,30 @@ auto player = Entity::create_named(world, "player");
 
 Registrations refer to entities without owning them or modifying their World associations. An EntityRegistry can also be added to any Entity using `entity.add<EntityRegistry>()`. Its map is an owned Payload, so destroying the registry discards the associations. Applying the World Factory again preserves existing entries.
 
+## History
+
+Attach the `History` Component and interact with it through its `HistoryAccess` Trait. Use `push`, `pop`, and `replace` for navigation. The read-only `current` and `state` Properties return snapshots. Observe the shared `HistoryState` Payload to react to committed changes.
+
+```cpp
+entity.add<History>();
+auto history = entity.trait<HistoryAccess>().value();
+history.push({"inventory", player});
+auto current = history.current.get();
+```
+
 ## WorldClock
 
 `WorldClock` is a built-in Component that tracks elapsed world time and schedules recurring and one-shot work. A new instance starts at zero with a time scale of 1. The application advances the clock by elapsed wall time on the thread that owns the world.
+
+Use the `Clock` Trait to read `elapsed` and `timestamp`, write `time_scale`, `paused`, and `epoch`, and call scheduling Behaviors. Assigning `time_scale` or `paused` delivers the same `TimeScaleChanged` events as the free functions.
+
+```cpp
+auto clock = world.trait<Clock>().value();
+clock.time_scale = 2.0;
+clock.timer(std::chrono::minutes{10}, alarm_handler);
+clock.advance(frame_elapsed);
+auto time = clock.timestamp.get();
+```
 
 ```cpp
 #include <chrono>

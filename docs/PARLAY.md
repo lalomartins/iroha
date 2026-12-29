@@ -131,7 +131,8 @@ auto player = Entity::create_named(world, "player");
 player.add(Inventory{});
 auto merchant = Entity::create(world);
 
-auto session = start_interaction(trading, {
+auto authored = trading.trait<Interaction>().value();
+auto session = authored.start({
     .player = player,
     .npc = merchant,
     .actors = {{"merchant", merchant}},
@@ -143,7 +144,8 @@ If omitted, the World is inferred from the player or NPC; `.world` can set it ex
 The shared `InteractionState` Payload is a presentation snapshot. Read it at any time, or observe it through Iroha:
 
 ```cpp
-auto current = *session.get<InteractionState>();
+auto runner = session.trait<Session>().value();
+auto current = runner.state.get();
 
 auto observer = session.observe<InteractionState>([](const iroha::StateEvent<InteractionState>& event) {
     const auto& next = *event.data->current;
@@ -151,15 +153,15 @@ auto observer = session.observe<InteractionState>([](const iroha::StateEvent<Int
 });
 ```
 
-State includes the definition handle, current status, optional message, available and disabled choices, yielded actor, any execution error, and a revision that changes at every presentation boundary. A message has a semantic kind, actor name and Entity, text, and optional category. Each choice has an opaque `ChoiceId`, its message, availability, and condition label. A consumer attaching to an existing session reads the current snapshot before subscribing to later updates.
+The definition's `Interaction` Trait exposes read-only `name` and `category` Properties. The `Session` Trait exposes read-only `status`, `message`, and `choices` for individual reads. Use its `state` Property to read one complete snapshot, including the yielded actor, execution error, and revision. A message has a semantic kind, actor name and Entity, text, and optional category. Each choice has an opaque `ChoiceId`, its message, availability, and condition label.
 
 | Operation | Meaning |
 |---|---|
-| `start_interaction(definition, participants)` | Create a session and begin execution |
-| `advance(session)` | Acknowledge the current message or yielded turn |
-| `choose(session, choice_id)` | Select an available choice from the current menu |
-| `refresh_choices(session)` | Reevaluate the menu against current game state |
-| `cancel(session)` | Cancel an unfinished session |
+| `authored.start(participants)` | Create a session and begin execution |
+| `runner.advance()` | Acknowledge the current message or yielded turn |
+| `runner.choose(choice_id)` | Select an available choice from the current menu |
+| `runner.refresh_choices()` | Reevaluate the menu against current game state |
+| `runner.cancel()` | Cancel an unfinished session |
 
 Each command returns whether it was accepted. From ordinary application code the runner reaches its next boundary before the call returns. From within Iroha event delivery it resumes after queued reactions settle. A command pending in that queue prevents overlapping commands. A selection's condition is checked again before its effects execute, and if its availability has changed the menu is refreshed. Each visit or refresh generates new choice IDs. Consequently an old selection or an ID belonging to another session can never select a different branch.
 

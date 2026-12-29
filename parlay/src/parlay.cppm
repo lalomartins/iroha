@@ -277,6 +277,26 @@ struct InteractionSession {
     iroha::Behavior<bool(const iroha::Component&, ChoiceId)> choose;
     iroha::Behavior<bool(const iroha::Component&)> refresh_choices;
     iroha::Behavior<bool(const iroha::Component&)> cancel;
+    iroha::Behavior<InteractionState(const iroha::Component&)> inspect;
+    iroha::Behavior<Status(const iroha::Component&)> status;
+    iroha::Behavior<std::optional<Message>(const iroha::Component&)> message;
+    iroha::Behavior<std::vector<Choice>(const iroha::Component&)> choices;
+};
+
+struct Session : iroha::Trait<Session> {
+    bool advance() const { return call<&Session::advance>(); }
+    bool choose(ChoiceId choice) const { return call<&Session::choose>(choice); }
+    bool refresh_choices() const { return call<&Session::refresh_choices>(); }
+    bool cancel() const { return call<&Session::cancel>(); }
+    [[nodiscard]] InteractionState inspect() const { return call<&Session::inspect>(); }
+    [[nodiscard]] Status get_status() const { return call<&Session::get_status>(); }
+    [[nodiscard]] std::optional<Message> get_message() const { return call<&Session::get_message>(); }
+    [[nodiscard]] std::vector<Choice> get_choices() const { return call<&Session::get_choices>(); }
+
+    iroha::Property<InteractionState, &Session::inspect> state{*this};
+    iroha::Property<Status, &Session::get_status> status{*this};
+    iroha::Property<std::optional<Message>, &Session::get_message> message{*this};
+    iroha::Property<std::vector<Choice>, &Session::get_choices> choices{*this};
 };
 
 }
@@ -620,9 +640,27 @@ bool cancel(const iroha::Component& self) {
 void ensure_session_type() {
     if (iroha::find_component_definition<InteractionSession>()) return;
     iroha::define(iroha::ComponentDefinition<InteractionSession>{
-        .behaviors = {advance, choose, refresh_choices, cancel},
+        .behaviors = {
+            .advance = advance,
+            .choose = choose,
+            .refresh_choices = refresh_choices,
+            .cancel = cancel,
+            .inspect = [](const iroha::Component& self) { return *self.shared<InteractionState>(); },
+            .status = [](const iroha::Component& self) { return self.shared<InteractionState>()->status; },
+            .message = [](const iroha::Component& self) { return self.shared<InteractionState>()->message; },
+            .choices = [](const iroha::Component& self) { return self.shared<InteractionState>()->choices; },
+        },
         .shared = {iroha::require_payload<Participants>(), iroha::require_payload<InteractionState>()},
-        .owned = {iroha::require_payload<Runtime>()}
+        .owned = {iroha::require_payload<Runtime>()},
+        .implements = {iroha::implement<Session>()
+            .bind<&Session::advance, &InteractionSession::advance>()
+            .bind<&Session::choose, &InteractionSession::choose>()
+            .bind<&Session::refresh_choices, &InteractionSession::refresh_choices>()
+            .bind<&Session::cancel, &InteractionSession::cancel>()
+            .bind<&Session::inspect, &InteractionSession::inspect>()
+            .bind<&Session::get_status, &InteractionSession::status>()
+            .bind<&Session::get_message, &InteractionSession::message>()
+            .bind<&Session::get_choices, &InteractionSession::choices>()},
     });
 }
 
@@ -638,6 +676,50 @@ struct InteractionDefinition {
     [[nodiscard]] const std::vector<Node>& steps() const { return program->source; }
 };
 
+struct Interaction : iroha::Trait<Interaction> {
+    [[nodiscard]] std::string get_name() const { return call<&Interaction::get_name>(); }
+    [[nodiscard]] std::optional<std::string> get_category() const { return call<&Interaction::get_category>(); }
+    [[nodiscard]] Entity start(Participants participants = {}) const {
+        return call<&Interaction::start>(std::move(participants));
+    }
+
+    iroha::Property<std::string, &Interaction::get_name> name{*this};
+    iroha::Property<std::optional<std::string>, &Interaction::get_category> category{*this};
+};
+
+[[nodiscard]] Entity start_interaction(Entity definition, Participants participants = {});
+
+}
+
+namespace parlay::detail {
+
+struct DefinitionComponent {
+    iroha::Behavior<std::string(const iroha::Component&)> name;
+    iroha::Behavior<std::optional<std::string>(const iroha::Component&)> category;
+    iroha::Behavior<Entity(const iroha::Component&, Participants)> start;
+};
+
+void ensure_definition_type() {
+    if (iroha::find_component_definition<DefinitionComponent>()) return;
+    iroha::define(iroha::ComponentDefinition<DefinitionComponent>{
+        .behaviors = {
+            .name = [](const iroha::Component& self) { return self.shared<InteractionDefinition>()->name; },
+            .category = [](const iroha::Component& self) { return self.shared<InteractionDefinition>()->category; },
+            .start = [](const iroha::Component& self, Participants participants) {
+                return start_interaction(self.entity(), std::move(participants));
+            },
+        },
+        .implements = {iroha::implement<Interaction>()
+            .bind<&Interaction::get_name, &DefinitionComponent::name>()
+            .bind<&Interaction::get_category, &DefinitionComponent::category>()
+            .bind<&Interaction::start, &DefinitionComponent::start>()},
+    });
+}
+
+}
+
+export namespace parlay {
+
 [[nodiscard]] Entity interaction(std::string name, std::initializer_list<Node> nodes, InteractionOptions options = {}) {
     if (name.empty()) throw std::invalid_argument("Interaction name cannot be empty");
     auto program = std::make_shared<detail::Program>();
@@ -650,9 +732,11 @@ struct InteractionDefinition {
     detail::Compiler compiler(*program);
     program->entry = compiler.sequence(program->source, detail::finished);
     compiler.resolve_jumps();
+    detail::ensure_definition_type();
     auto definition = Entity::create();
     try {
         definition.add(InteractionDefinition{std::move(name), program->options.category, program});
+        definition.add<detail::DefinitionComponent>();
         return definition;
     } catch (...) {
         definition.destroy();
@@ -660,7 +744,7 @@ struct InteractionDefinition {
     }
 }
 
-[[nodiscard]] Entity start_interaction(Entity definition, Participants participants = {}) {
+[[nodiscard]] Entity start_interaction(Entity definition, Participants participants) {
     const auto* data = definition.get<InteractionDefinition>();
     if (!data || !data->program) throw std::invalid_argument("Entity is not an interaction definition");
     auto program = data->program;
@@ -696,23 +780,23 @@ struct InteractionDefinition {
 }
 
 [[nodiscard]] bool advance(Entity session) {
-    const auto* component = session.component<InteractionSession>();
-    return component && iroha::component_behaviors<InteractionSession>().advance(*component);
+    const auto run = session.trait<Session>();
+    return run && run->advance();
 }
 
 [[nodiscard]] bool choose(Entity session, ChoiceId choice) {
-    const auto* component = session.component<InteractionSession>();
-    return component && iroha::component_behaviors<InteractionSession>().choose(*component, choice);
+    const auto run = session.trait<Session>();
+    return run && run->choose(choice);
 }
 
 [[nodiscard]] bool refresh_choices(Entity session) {
-    const auto* component = session.component<InteractionSession>();
-    return component && iroha::component_behaviors<InteractionSession>().refresh_choices(*component);
+    const auto run = session.trait<Session>();
+    return run && run->refresh_choices();
 }
 
 [[nodiscard]] bool cancel(Entity session) {
-    const auto* component = session.component<InteractionSession>();
-    return component && iroha::component_behaviors<InteractionSession>().cancel(*component);
+    const auto run = session.trait<Session>();
+    return run && run->cancel();
 }
 
 }

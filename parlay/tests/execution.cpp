@@ -42,10 +42,16 @@ void nested_branches() {
         }),
         line("continue", "Continue"),
     });
-    auto session = start_interaction(definition);
+    const auto authored = definition.trait<Interaction>();
+    check(authored && authored->name.get() == "branch" && !authored->category.get(),
+        "Interaction Trait did not expose definition metadata");
+    auto session = authored->start();
+    const auto run = session.trait<Session>();
+    check(run && run->status == Status::awaiting_advance && run->message.get() == state(session).message,
+        "Session Trait did not expose the current message");
     text(session, "Intro", MessageKind::narration);
-    check(!choose(session, 1) && advance(session), "Invalid selection advanced narration");
-    check(state(session).status == Status::awaiting_choice && state(session).choices.size() == 2,
+    check(!run->choose(1) && run->advance(), "Invalid selection advanced narration");
+    check(run->status == Status::awaiting_choice && run->choices.get().size() == 2,
         "Sibling choices did not form a single menu");
     const auto ask = state(session).choices[0];
     const auto skip = state(session).choices[1];
