@@ -201,13 +201,16 @@ template <typename T>
 class Trait {
 public:
     [[nodiscard]] Entity entity() const { return entity_; }
+    [[nodiscard]] bool is_alive() const {
+        return provider_ && !provider_->lifetime.expired() && entity_.is_alive();
+    }
 
 protected:
     template <auto Member, typename... Args>
     decltype(auto) call(Args&&... args) const {
         using Method = detail::TraitMethod<Member>;
         static_assert(std::same_as<typename Method::Type, T>);
-        if (!provider_ || provider_->lifetime.expired()) {
+        if (!is_alive()) {
             throw std::logic_error("Trait provider is no longer attached");
         }
         const auto* component = detail::find_component(entity_, provider_->component);

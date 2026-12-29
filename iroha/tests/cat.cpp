@@ -1405,12 +1405,13 @@ void verify_traits() {
     define_counter.operator()<20>([](const Component&) { throw std::runtime_error("initializer failed"); });
 
     const auto entity = Entity::create();
+    check(!CounterTrait{}.is_alive(), "Unbound Trait was alive");
     check(!entity.trait<CounterTrait>(), "Empty Entity returned a Trait");
     try { entity.add<TraitCounter<20>>(); } catch (const std::runtime_error&) {}
     check(!entity.trait<CounterTrait>(), "Failed initializer left a Trait provider");
     entity.add<TraitCounter<1>>();
     auto counter = entity.trait<CounterTrait>();
-    check(counter && counter->read() == 1, "Trait lookup or read failed");
+    check(counter && counter->is_alive() && counter->read() == 1, "Trait lookup or read failed");
     check(counter->entity() == entity, "Trait did not return its bound Entity");
     counter->increment(3);
     check(counter->read() == 4, "Trait invocation did not update owned state");
@@ -1424,16 +1425,20 @@ void verify_traits() {
     check(conflict && !entity.component<TraitCounter<10>>() && counter->read() == 4, "Duplicate Trait provider survived");
     entity.remove<TraitCounter<1>>();
     check(!entity.trait<CounterTrait>(), "Removed provider still resolves");
+    check(entity.is_alive() && !counter->is_alive(), "Trait remained alive after provider removal");
     check(counter->entity() == entity, "Expired Trait lost its Entity handle");
     entity.add<TraitCounter<1>>();
+    check(!counter->is_alive() && entity.trait<CounterTrait>()->is_alive(), "Replacement revived an old Trait");
     bool stale = false;
     try { (void)property.get(); } catch (const std::logic_error&) { stale = true; }
     check(stale, "Old Trait handle reached a replacement Component");
     entity.remove<TraitCounter<1>>();
     entity.add<TraitCounter<10>>();
-    check(entity.trait<CounterTrait>()->read() == 10, "Alternative Trait provider failed");
+    const auto alternate = entity.trait<CounterTrait>();
+    check(!counter->is_alive() && alternate && alternate->is_alive() && alternate->read() == 10,
+        "Alternative Trait provider failed");
     entity.destroy();
-    check(!entity.trait<CounterTrait>(), "Destroyed Entity still provides a Trait");
+    check(!alternate->is_alive() && !entity.trait<CounterTrait>(), "Destroyed Entity still provides a Trait");
 }
 
 int main() {
