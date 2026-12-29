@@ -1411,6 +1411,7 @@ void verify_traits() {
     entity.add<TraitCounter<1>>();
     auto counter = entity.trait<CounterTrait>();
     check(counter && counter->read() == 1, "Trait lookup or read failed");
+    check(counter->entity() == entity, "Trait did not return its bound Entity");
     counter->increment(3);
     check(counter->read() == 4, "Trait invocation did not update owned state");
     auto property = entity.trait<CounterTrait>()->value;
@@ -1423,6 +1424,7 @@ void verify_traits() {
     check(conflict && !entity.component<TraitCounter<10>>() && counter->read() == 4, "Duplicate Trait provider survived");
     entity.remove<TraitCounter<1>>();
     check(!entity.trait<CounterTrait>(), "Removed provider still resolves");
+    check(counter->entity() == entity, "Expired Trait lost its Entity handle");
     entity.add<TraitCounter<1>>();
     bool stale = false;
     try { (void)property.get(); } catch (const std::logic_error&) { stale = true; }

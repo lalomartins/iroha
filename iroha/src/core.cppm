@@ -199,6 +199,9 @@ const void* find_trait_method(std::type_index component, std::type_index trait, 
 
 template <typename T>
 class Trait {
+public:
+    [[nodiscard]] Entity entity() const { return entity_; }
+
 protected:
     template <auto Member, typename... Args>
     decltype(auto) call(Args&&... args) const {

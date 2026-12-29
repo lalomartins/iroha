@@ -201,7 +201,7 @@ if (auto greeting = entity.trait<Greeting>()) {
 
 Each binding checks the method signature against the Component's `Behavior` at compile time. The implementation receives its own Component as `self`, so it can use that instance's payloads. Bind every callable method when defining an implementation. Invoking an unbound method throws `std::logic_error`.
 
-`entity.trait<T>()` returns an empty optional when the entity has no provider. An entity can have only one provider of a given Trait at a time. Adding a second provider throws and rolls back the attempted addition. A previously looked-up Trait remains tied to its original Component instance. Calling it after that instance is removed throws `std::logic_error`, even if a new provider has since been attached.
+`entity.trait<T>()` returns an empty optional when the entity has no provider. Use `trait->entity()` to recover the bound Entity handle. An entity can have only one provider of a given Trait at a time. Adding a second provider throws and rolls back the attempted addition. A previously looked-up Trait remains tied to its original Component instance. Invoking a bound behavior after that instance is removed throws `std::logic_error`, even if a new provider has since been attached. The entity accessor still returns the original handle.
 
 ### Trait properties
 
