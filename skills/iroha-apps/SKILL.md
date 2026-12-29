@@ -1,6 +1,6 @@
 ---
 name: iroha-apps
-description: Develop C++23 apps and games that consume Iroha ECPB, Clockwork UI, or Parlay. Use for entity state, simulation clocks, reactive UI and navigation, scripted interactions, and local Iroha SDK integration.
+description: Develop C++23 apps and games using Iroha's Composite Architecture of Types (CAT), Clockwork UI, or Parlay. Use for entity state, simulation clocks, reactive UI and navigation, scripted interactions, and local Iroha SDK integration.
 ---
 
 # Build apps with Iroha

@@ -6,10 +6,10 @@ For `Text`, MF2 catalogs, or locale configuration, start with `docs/LOCALIZATION
 
 | Need | File | Search anchors |
 |---|---|---|
-| ECPB API and behavior examples | `docs/ECPB.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, `require_payload`, `observe`, World and clock examples |
+| CAT API and behavior examples | `docs/CAT.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, Traits, Events, `observe`, World and clock examples |
 | Entity, component, payload, events, factories, world, clock, registry, history | `iroha/src/core.cppm` | `class Entity`, `class Component`, `component_behaviors`, `StateEvent`, `after_events`, `struct Factory`, `WorldClock`, `HistoryState` |
 | Hierarchy and cleanup | `iroha/src/hierarchy.cppm` | `register_hierarchy`, `set_parent`, `set_child`, `children_of`, `destroy_tree` |
-| Iroha public module entry and semantic fixtures | `iroha/src/iroha.cppm`, `iroha/tests/ecpb.cpp` | Module re-exports, lifecycle, observation, clocks, `verify_history` |
+| Iroha public module entry and semantic fixtures | `iroha/src/iroha.cppm`, `iroha/tests/cat.cpp` | Module re-exports, lifecycle, observation, clocks, `verify_history` |
 | Clockwork binding, UI DSL and runtime | `clockwork/src/ui.cppm` | `StateSource`, `RequiredComponent`, `ComponentSubscriptions`, node names, `Node::populate`, `CompositeContext`, `Composite`, `find_node` |
 | Clockwork composition examples | `clockwork/src/demo/counter.cppm`, `clockwork/src/demo/gallery.cppm`, `clockwork/tests/composition.cpp` | Counter context and Slot, gallery control recipes, projected state, event routing, `verify_navigation_slot` |
 | Qt host and realization | `clockwork-qt/src/qt.cppm`, `clockwork-qt/src/qt.cpp` | `Host`, `render_content`, `render_wrapper`, `render_tabs`, input router |

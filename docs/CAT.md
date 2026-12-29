@@ -1,6 +1,6 @@
-# ECPB — entities, components, payloads and behaviors
+# Composite Architecture of Types (CAT)
 
-ECPB is Iroha's core object model. It lets you give an entity an identity, compose it from components, and associate data and executable behavior with those components.
+CAT is Iroha's core object model. Entities have identities and are composed from Components that associate Payloads with Behaviors. Traits give callers typed access to those Behaviors, and Events let entities communicate.
 
 This tutorial uses the runnable [Hello World demo](../iroha/demo/helloworld.cpp). Build and run it from the repository root with Xmake.
 
@@ -11,7 +11,7 @@ xmake run iroha-helloworld
 
 The demo creates an entity that can greet someone and change their name. Two components share the name, while the greeting component maintains its own count.
 
-## The four concepts
+## Core concepts
 
 | Concept | In Iroha | In the demo |
 |---|---|---|
@@ -19,6 +19,8 @@ The demo creates an entity that can greet someone and change their name. Two com
 | Component | A collection of behaviors and required payloads | `Greeter`, `Renamer` |
 | Payload | A C++ data type stored in a global per-type table | `Name`, `GreetingCount` |
 | Behavior | A callable with a C++ function signature | `greet`, `rename` |
+| Trait | A typed behavior interface exposed by a Component | `Greeting` |
+| Event | A typed notification delivered to listeners | `StateEvent<Name>` |
 
 An entity can exist on its own, and each entity can have at most one instance of a given component type.
 
@@ -540,4 +542,4 @@ Entity methods are convenience APIs for the existing free functions, which remai
 
 Creation requires a live entity. Registering a component type twice, creating a second instance of the same component type on an entity, or creating duplicate shared data directly results in an exception. Destruction functions return whether the requested entity or component existed.
 
-The current ECPB library uses in-memory tables. Entity handle and component ID allocation are thread-safe, while component and payload registration, access and destruction require serialized use. Persistence, reflection and additional behavior invocation mechanisms will build on the model in future milestones.
+Iroha's CAT implementation uses in-memory tables. Entity handle and component ID allocation are thread-safe, while component and payload registration, access and destruction require serialized use. Persistence, reflection and additional behavior invocation mechanisms will build on the model in future milestones.

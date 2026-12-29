@@ -1442,7 +1442,7 @@ int main() {
         handles();
         verify_history();
         hierarchy_state_events();
-        std::cout << "ECPB tests passed\n";
+        std::cout << "CAT tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

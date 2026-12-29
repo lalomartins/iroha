@@ -1,6 +1,6 @@
 # Parlay
 
-Declarative branching narrative and contextual game interactions on Iroha's ECPB model. The library is independent of any UI or game engine.
+Declarative branching narrative and contextual game interactions built on Iroha's [Composite Architecture of Types (CAT)](../docs/CAT.md). The library is independent of any UI or game engine.
 
 ```sh
 xmake build parlay-demo
