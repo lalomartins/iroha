@@ -203,6 +203,26 @@ Each binding checks the method signature against the Component's `Behavior` at c
 
 `entity.trait<T>()` returns an empty optional when the entity has no provider. An entity can have only one provider of a given Trait at a time. Adding a second provider throws and rolls back the attempted addition. A previously looked-up Trait remains tied to its original Component instance. Calling it after that instance is removed throws `std::logic_error`, even if a new provider has since been attached.
 
+### Trait properties
+
+Declare a property on an aggregate Trait with `Trait<T>` as its first base. Initialize the property with `{*this}` so it captures the same provider as the Trait. Bind its getter and optional setter just like any other Trait method.
+
+```cpp
+struct Counter : iroha::Trait<Counter> {
+    int read() const { return call<&Counter::read>(); }
+    void write(int value) { call<&Counter::write>(value); }
+    iroha::Property<int, &Counter::read, &Counter::write> count{*this};
+};
+
+if (auto counter = entity.trait<Counter>()) {
+    int value = counter->count;
+    counter->count = value + 1;
+    auto next = counter->count.get();
+}
+```
+
+Omit the setter template argument for a read-only property. Use `.get()` for `auto` deduction, chained member access, and copying a value between properties. Copying the property itself retains a live reference to the same provider. Assignment invokes the setter and discards its return value. Call the setter method directly when you need its result.
+
 ## General events
 
 An `Event<T>` contains the originating Entity (`emitter`), the receiving Entity (`receiver`), and immutable typed event data (`std::shared_ptr<const T> data`). Event data can be an ordinary C++ type, without being registered or stored as a Payload on the emitter.

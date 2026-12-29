@@ -216,8 +216,42 @@ protected:
 
 private:
     friend class Entity;
+    template <typename Value, auto Getter, auto Setter> friend class Property;
     Entity entity_;
     std::optional<detail::TraitProvider> provider_;
+};
+
+template <typename Value, auto Getter, auto Setter = nullptr>
+class Property {
+    using Owner = typename detail::TraitMethod<Getter>::Type;
+
+    static consteval bool valid_setter() {
+        if constexpr (Setter == nullptr) return true;
+        else return std::same_as<Owner, typename detail::TraitMethod<Setter>::Type>
+            && std::invocable<decltype(Setter), Owner&, Value>;
+    }
+
+    static_assert(Getter != nullptr && std::is_invocable_r_v<Value, decltype(Getter), Owner&>);
+    static_assert(!std::is_reference_v<Value>, "A Property reads a value");
+    static_assert(valid_setter(), "Property setter must accept the value on the same Trait");
+
+public:
+    explicit Property(const Trait<Owner>& binding) : binding_(binding) {
+        static_assert(std::is_aggregate_v<Owner>, "Traits with Properties must be aggregates");
+    }
+    Property(const Property&) = default;
+    Property& operator=(const Property&) = delete;
+
+    [[nodiscard]] Value get() const { return binding_.template call<Getter>(); }
+    operator Value() const { return get(); }
+
+    const Property& operator=(Value value) const requires (Setter != nullptr) {
+        binding_.template call<Setter>(std::move(value));
+        return *this;
+    }
+
+private:
+    Trait<Owner> binding_;
 };
 
 class TraitImplementation {
@@ -278,11 +312,17 @@ std::optional<T> Entity::trait() const {
     static_assert(std::derived_from<T, Trait<T>>);
     auto provider = detail::find_trait(*this, typeid(T));
     if (!provider) return std::nullopt;
-    T result{};
-    auto& base = static_cast<Trait<T>&>(result);
-    base.entity_ = *this;
-    base.provider_ = std::move(provider);
-    return result;
+    Trait<T> binding;
+    binding.entity_ = *this;
+    binding.provider_ = std::move(provider);
+    // Aggregate members initialize from the already-bound base.
+    if constexpr (std::is_aggregate_v<T> && requires { T{std::move(binding)}; }) {
+        return T{std::move(binding)};
+    } else {
+        T result{};
+        static_cast<Trait<T>&>(result) = std::move(binding);
+        return result;
+    }
 }
 
 class RequiredPayload {

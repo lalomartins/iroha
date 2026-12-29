@@ -1359,12 +1359,18 @@ void verify_system_locales() {
 struct CounterTrait : iroha::Trait<CounterTrait> {
     int read() const { return call<&CounterTrait::read>(); }
     void increment(int amount) { call<&CounterTrait::increment>(amount); }
+    void write(int value) { call<&CounterTrait::write>(value); }
+    iroha::Property<int, &CounterTrait::read, &CounterTrait::write> value{*this};
+    iroha::Property<int, &CounterTrait::read> snapshot{*this};
 };
+
+static_assert(!std::is_assignable_v<decltype(CounterTrait::snapshot)&, int>);
 
 template <int Initial>
 struct TraitCounter {
     iroha::Behavior<int(const iroha::Component&)> read;
     iroha::Behavior<void(const iroha::Component&, int)> increment;
+    iroha::Behavior<void(const iroha::Component&, int)> write;
 };
 
 void verify_traits() {
@@ -1375,12 +1381,14 @@ void verify_traits() {
             .behaviors = {
                 .read = [](const Component& self) { return *self.get<int>(); },
                 .increment = [](const Component& self, int amount) { *self.get<int>() += amount; },
+                .write = [](const Component& self, int value) { *self.get<int>() = value; },
             },
             .owned = {require_payload<int>([] { return std::make_unique<int>(Initial); })},
             .initializer = std::move(initializer),
             .implements = {implement<CounterTrait>()
                 .bind<&CounterTrait::read, &Counter::read>()
-                .template bind<&CounterTrait::increment, &Counter::increment>()},
+                .template bind<&CounterTrait::increment, &Counter::increment>()
+                .template bind<&CounterTrait::write, &Counter::write>()},
         });
     };
     define_counter.operator()<1>();
@@ -1396,6 +1404,11 @@ void verify_traits() {
     check(counter && counter->read() == 1, "Trait lookup or read failed");
     counter->increment(3);
     check(counter->read() == 4, "Trait invocation did not update owned state");
+    auto property = entity.trait<CounterTrait>()->value;
+    property = 9;
+    const int snapshot = counter->snapshot;
+    check(snapshot == 9 && counter->value.get() == 9, "Property dispatch failed");
+    counter->value = 4;
     bool conflict = false;
     try { entity.add<TraitCounter<10>>(); } catch (const std::logic_error&) { conflict = true; }
     check(conflict && !entity.component<TraitCounter<10>>() && counter->read() == 4, "Duplicate Trait provider survived");
@@ -1403,7 +1416,7 @@ void verify_traits() {
     check(!entity.trait<CounterTrait>(), "Removed provider still resolves");
     entity.add<TraitCounter<1>>();
     bool stale = false;
-    try { counter->read(); } catch (const std::logic_error&) { stale = true; }
+    try { (void)property.get(); } catch (const std::logic_error&) { stale = true; }
     check(stale, "Old Trait handle reached a replacement Component");
     entity.remove<TraitCounter<1>>();
     entity.add<TraitCounter<10>>();
