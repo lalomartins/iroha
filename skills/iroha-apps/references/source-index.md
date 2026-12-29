@@ -6,7 +6,8 @@ For `Text`, MF2 catalogs, or locale configuration, start with `docs/LOCALIZATION
 
 | Need | File | Search anchors |
 |---|---|---|
-| CAT API and behavior examples | `docs/CAT.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, Traits, Events, `observe`, World and clock examples |
+| CAT API and behavior examples | `docs/CAT.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, Trait properties, Events, `observe`, World and clock examples |
+| App-level Trait and Property example | `src/items.cppm` in the Isekai checkout, with callers in `src/console.cppm` and `src/ui.cpp` | `Item`, `ItemComp`, `implement<Item>`, `trait<items::Item>` |
 | Entity, component, payload, events, factories, world, clock, registry, history | `iroha/src/core.cppm` | `class Entity`, `class Component`, `component_behaviors`, `StateEvent`, `after_events`, `struct Factory`, `WorldClock`, `HistoryState` |
 | Hierarchy and cleanup | `iroha/src/hierarchy.cppm` | `register_hierarchy`, `set_parent`, `set_child`, `children_of`, `destroy_tree` |
 | Iroha public module entry and semantic fixtures | `iroha/src/iroha.cppm`, `iroha/tests/cat.cpp` | Module re-exports, lifecycle, observation, clocks, `verify_history` |
