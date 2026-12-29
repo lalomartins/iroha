@@ -22,6 +22,10 @@ struct Renamer {
     Behavior<void(const Component&, const std::string&)> rename;
 };
 
+struct Greeting : Trait<Greeting> {
+    void greet() const { call<&Greeting::greet>(); }
+};
+
 int main() {
     define(ComponentDefinition<Greeter>{
         .behaviors = {
@@ -36,8 +40,9 @@ int main() {
         .shared = {require_payload<Name>()},
         .owned = {require_payload<GreetingCount>()},
         .initializer = [](const Component& self) {
-            component_behaviors<Greeter>().greet(self);
-        }
+            self.call<&Greeter::greet>();
+        },
+        .implements = {implement<Greeting>().bind<&Greeting::greet, &Greeter::greet>()},
     });
 
     define(ComponentDefinition<Renamer>{
@@ -56,8 +61,8 @@ int main() {
     const auto& renamer = entity.add<Renamer>();
 
     entity.observe<Name>([](const StateEvent<Name>& event) {
-        if (const auto* greeter = event.receiver.component<Greeter>()) {
-            component_behaviors<Greeter>().greet(*greeter);
+        if (auto greeting = event.receiver.trait<Greeting>()) {
+            greeting->greet();
         }
     });
 

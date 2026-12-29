@@ -16,17 +16,18 @@ auto label = clockwork::ui::SimpleText{.text = title};
 
 ## Catalogs and locale
 
-Catalogs are UTF-8 YAML documents with a BCP 47 locale and a flat mapping from identifiers to MF2 patterns.
+Catalogs are UTF-8 YAML documents with a BCP 47 locale. Under `messages`, nest mappings or write dotted keys to address the same identifiers. Nested keys are joined with dots. Each identifier can appear only once per file.
 
 ```yaml
 locale: en
 messages:
-  inventory.title: Inventory
-  inventory.received: 'Received {$count :number} × {$item}.'
+  inventory:
+    title: Inventory
+    received: 'Received {$count :number} × {$item}.'
   interactions.camp.discovery.ask: What did you find?
 ```
 
-`Catalogs::add_catalog` accepts a `Catalog`, a character array or an unsigned byte array. Array inputs are length-delimited, so applications can use `#embed` with an unsigned byte array. `add_catalog_file(path)` reads a file relative to the current working directory. `add_catalog_directory(path)` loads `.yaml` files in filename order and reports individual failures. Later registrations replace matching keys for the same locale.
+`Catalogs::add_catalog` accepts a `Catalog`, a character array or an unsigned byte array. Array inputs are length-delimited, so applications can use `#embed` with an unsigned byte array. `add_catalog_file(path)` reads a file relative to the current working directory. `add_catalog_directory(path)` loads `.yaml` files throughout the directory tree and reports individual file failures. Files for the same locale merge. If multiple files define the same identifier for that locale, the winning pattern is unspecified.
 
 ```cpp
 auto catalogs = std::make_shared<Catalogs>();

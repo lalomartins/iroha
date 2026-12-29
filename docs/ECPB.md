@@ -180,6 +180,27 @@ entity.destroy();
 
 This destroys all of its remaining components and payloads and releases the entity handle. The old handle becomes invalid. A subsequent entity allocation may reuse the handle's slot with a new generation, protecting lookups from stale handles.
 
+## Traits
+
+Use Traits as the public behavior API for entities. A Trait is a typed interface that multiple Component definitions can implement. A caller only needs the entity and the Trait type.
+
+```cpp
+struct Greeting : iroha::Trait<Greeting> {
+    void greet() const { call<&Greeting::greet>(); }
+};
+
+// In the Greeter ComponentDefinition:
+// .implements = {iroha::implement<Greeting>().bind<&Greeting::greet, &Greeter::greet>()},
+
+if (auto greeting = entity.trait<Greeting>()) {
+    greeting->greet();
+}
+```
+
+Each binding checks the method signature against the Component's `Behavior` at compile time. The implementation receives its own Component as `self`, so it can use that instance's payloads. Bind every callable method when defining an implementation. Invoking an unbound method throws `std::logic_error`.
+
+`entity.trait<T>()` returns an empty optional when the entity has no provider. An entity can have only one provider of a given Trait at a time. Adding a second provider throws and rolls back the attempted addition. A previously looked-up Trait remains tied to its original Component instance. Calling it after that instance is removed throws `std::logic_error`, even if a new provider has since been attached.
+
 ## General events
 
 An `Event<T>` contains the originating Entity (`emitter`), the receiving Entity (`receiver`), and immutable typed event data (`std::shared_ptr<const T> data`). Event data can be an ordinary C++ type, without being registered or stored as a Payload on the emitter.

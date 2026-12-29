@@ -1310,13 +1310,20 @@ void verify_localization() {
     const auto directory = std::filesystem::temp_directory_path() /
         ("iroha-catalog-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(directory);
-    std::ofstream(directory / "de.yaml") << "locale: de\nmessages: {test: DE}\n";
+    std::filesystem::create_directory(directory / "combat");
+    std::ofstream(directory / "de.yaml") << "locale: de\nmessages: {combat.defeated: Besiegt}\n";
+    std::ofstream(directory / "combat" / "de.yaml")
+        << "locale: de\nmessages:\n  combat:\n    loot:\n      found: Gefunden\n";
+    std::ofstream(directory / "duplicate.yaml")
+        << "locale: de\nmessages: {combat.defeated: A, combat: {defeated: B}}\n";
     std::ofstream(directory / "invalid.yaml") << "messages: [";
     std::ofstream(directory / "ignored.txt") << "locale: en\nmessages: {test: ignored}\n";
     auto report = catalogs->add_catalog_directory(directory);
     std::filesystem::remove_all(directory);
-    check(report.loaded == 1 && report.diagnostics.size() == 1
-        && resolve_text("test"_t, {{"de"}, catalogs}).value == "DE", "Catalog directory scanning failed");
+    check(report.loaded == 2 && report.diagnostics.size() == 2
+        && resolve_text("combat.defeated"_t, {{"de"}, catalogs}).value == "Besiegt"
+        && resolve_text("combat.loot.found"_t, {{"de"}, catalogs}).value == "Gefunden",
+        "Catalog directory scanning or same-locale merging failed");
 }
 
 void verify_system_locales() {
@@ -1349,11 +1356,68 @@ void verify_system_locales() {
     check(system_locales() == std::vector<std::string>{"ja-JP"}, "LANG did not override system settings");
 }
 
+struct CounterTrait : iroha::Trait<CounterTrait> {
+    int read() const { return call<&CounterTrait::read>(); }
+    void increment(int amount) { call<&CounterTrait::increment>(amount); }
+};
+
+template <int Initial>
+struct TraitCounter {
+    iroha::Behavior<int(const iroha::Component&)> read;
+    iroha::Behavior<void(const iroha::Component&, int)> increment;
+};
+
+void verify_traits() {
+    using namespace iroha;
+    auto define_counter = []<int Initial>(Behavior<void(const Component&)> initializer = {}) {
+        using Counter = TraitCounter<Initial>;
+        define(ComponentDefinition<Counter>{
+            .behaviors = {
+                .read = [](const Component& self) { return *self.get<int>(); },
+                .increment = [](const Component& self, int amount) { *self.get<int>() += amount; },
+            },
+            .owned = {require_payload<int>([] { return std::make_unique<int>(Initial); })},
+            .initializer = std::move(initializer),
+            .implements = {implement<CounterTrait>()
+                .bind<&CounterTrait::read, &Counter::read>()
+                .template bind<&CounterTrait::increment, &Counter::increment>()},
+        });
+    };
+    define_counter.operator()<1>();
+    define_counter.operator()<10>();
+    define_counter.operator()<20>([](const Component&) { throw std::runtime_error("initializer failed"); });
+
+    const auto entity = Entity::create();
+    check(!entity.trait<CounterTrait>(), "Empty Entity returned a Trait");
+    try { entity.add<TraitCounter<20>>(); } catch (const std::runtime_error&) {}
+    check(!entity.trait<CounterTrait>(), "Failed initializer left a Trait provider");
+    entity.add<TraitCounter<1>>();
+    auto counter = entity.trait<CounterTrait>();
+    check(counter && counter->read() == 1, "Trait lookup or read failed");
+    counter->increment(3);
+    check(counter->read() == 4, "Trait invocation did not update owned state");
+    bool conflict = false;
+    try { entity.add<TraitCounter<10>>(); } catch (const std::logic_error&) { conflict = true; }
+    check(conflict && !entity.component<TraitCounter<10>>() && counter->read() == 4, "Duplicate Trait provider survived");
+    entity.remove<TraitCounter<1>>();
+    check(!entity.trait<CounterTrait>(), "Removed provider still resolves");
+    entity.add<TraitCounter<1>>();
+    bool stale = false;
+    try { counter->read(); } catch (const std::logic_error&) { stale = true; }
+    check(stale, "Old Trait handle reached a replacement Component");
+    entity.remove<TraitCounter<1>>();
+    entity.add<TraitCounter<10>>();
+    check(entity.trait<CounterTrait>()->read() == 10, "Alternative Trait provider failed");
+    entity.destroy();
+    check(!entity.trait<CounterTrait>(), "Destroyed Entity still provides a Trait");
+}
+
 int main() {
     try {
         verify_localization();
         verify_system_locales();
         component_lifetimes();
+        verify_traits();
         entity_methods();
         failed_creation();
         payload_requirements();

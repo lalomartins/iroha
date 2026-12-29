@@ -38,18 +38,36 @@ icu::Locale locale_for(std::string_view tag) {
     return locale;
 }
 
+void read_messages(const YAML::Node& mapping, const std::string& prefix, Catalog& catalog,
+    std::vector<YAML::Node>& ancestors) {
+    if (std::ranges::any_of(ancestors, [&](const auto& ancestor) { return mapping.is(ancestor); })) {
+        throw std::invalid_argument("Cyclic catalog mapping at " + prefix);
+    }
+    ancestors.push_back(mapping);
+    for (const auto& entry : mapping) {
+        if (!entry.first.IsScalar() || entry.first.Scalar().empty()) {
+            throw std::invalid_argument("Catalog message keys must be nonempty scalars");
+        }
+        const auto id = prefix.empty() ? entry.first.Scalar() : prefix + "." + entry.first.Scalar();
+        if (entry.second.IsMap()) {
+            read_messages(entry.second, id, catalog, ancestors);
+        } else if (!entry.second.IsScalar()) {
+            throw std::invalid_argument("Catalog message must be a scalar pattern or a mapping: " + id);
+        } else if (!catalog.messages.emplace(id, entry.second.Scalar()).second) {
+            throw std::invalid_argument("Duplicate catalog message: " + id);
+        }
+    }
+    ancestors.pop_back();
+}
+
 Catalog parse_catalog(std::string_view source) {
     const auto yaml = YAML::Load(std::string(source));
     if (!yaml.IsMap() || !yaml["locale"].IsScalar() || !yaml["messages"].IsMap()) {
         throw std::invalid_argument("Catalog YAML requires a locale and a messages mapping");
     }
     Catalog catalog{.locale = yaml["locale"].Scalar()};
-    for (const auto& entry : yaml["messages"]) {
-        if (!entry.first.IsScalar() || !entry.second.IsScalar() || entry.first.Scalar().empty()
-            || !catalog.messages.emplace(entry.first.Scalar(), entry.second.Scalar()).second) {
-            throw std::invalid_argument("Catalog messages require unique, nonempty identifiers and scalar patterns");
-        }
-    }
+    std::vector<YAML::Node> ancestors;
+    read_messages(yaml["messages"], "", catalog, ancestors);
     return catalog;
 }
 
@@ -109,7 +127,7 @@ void Catalogs::add_catalog_file(const std::filesystem::path& path) {
 
 CatalogLoadReport Catalogs::add_catalog_directory(const std::filesystem::path& directory) {
     std::vector<std::filesystem::path> paths;
-    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
         if (entry.is_regular_file() && entry.path().extension() == ".yaml") paths.push_back(entry.path());
     }
     std::ranges::sort(paths);

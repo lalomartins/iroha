@@ -11,6 +11,8 @@ Keep simulation and domain rules independently testable. Use Entities for object
 
 ## Iroha — `import iroha;`
 
+- Prefer `entity.trait<T>()` for public behavior calls. Declare `struct T : iroha::Trait<T>` with methods forwarding through `call<&T::method>(args...)`. In the Component definition, add `.implements = {iroha::implement<T>().bind<&T::method, &Contract::behavior>()}`. Lookup returns an optional. Each entity can have one provider per Trait, and cached Trait values expire when that provider is removed.
+
 - **Human-facing text.** Use `"key"_t(arg("count", 3)).fallback("Found {$count}.")` for deferred MF2 text and `TextLiteral{value}` for verbatim content. Clockwork displays `Text`, using the root's World `LocaleConfig` or the Host override. Parlay step IDs derive keys under `interactions.<name>` by default. See [localization and catalog setup](references/source-index.md) when configuring catalogs.
 - **Factory-supplied owned data.** Use `e.add<C>(owned(std::move(payload)), owned(other))`. Each supplied type must match a distinct `.owned` requirement. Omitted requirements use their declared constructors. Move-only values work. Seeds are available before initialization and are destroyed if creation rolls back.
 - **Identity and lifetime.** `Entity::create()`, `Entity::create(world)`, `Entity::create_named(world, name)`. Handles are generational, non-owning values. `Entity::None` represents a missing entity. Use `is_alive()` for liveness. `destroy()` removes the entity and its data. `destroy_tree()` also destroys descendants. Serialize table and payload operations.

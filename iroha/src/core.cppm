@@ -31,6 +31,7 @@ export module iroha:core;
 export namespace iroha {
 
 class Component;
+template <typename T> class Trait;
 template <typename T> struct OwnedPayload;
 template <typename Signature> class Behavior;
 template <typename T> struct Event;
@@ -66,6 +67,9 @@ public:
 
     template <typename C>
     const Component* component() const;
+
+    template <typename T>
+    [[nodiscard]] std::optional<T> trait() const;
 
     template <typename C>
     bool remove() const;
@@ -166,6 +170,121 @@ private:
     std::optional<ComponentId> id_;
 };
 
+namespace detail {
+
+template <auto Member> struct TraitMethod;
+
+template <typename T, typename R, typename... Args, R(T::*Member)(Args...)>
+struct TraitMethod<Member> {
+    using Type = T;
+    using Function = Behavior<R(const Component&, Args...)>;
+};
+
+template <typename T, typename R, typename... Args, R(T::*Member)(Args...) const>
+struct TraitMethod<Member> {
+    using Type = T;
+    using Function = Behavior<R(const Component&, Args...)>;
+};
+
+struct TraitProvider {
+    std::type_index component;
+    std::weak_ptr<const void> lifetime;
+};
+
+std::optional<TraitProvider> find_trait(Entity entity, std::type_index trait);
+const Component* find_component(Entity entity, std::type_index type);
+const void* find_trait_method(std::type_index component, std::type_index trait, std::type_index method);
+
+}
+
+template <typename T>
+class Trait {
+protected:
+    template <auto Member, typename... Args>
+    decltype(auto) call(Args&&... args) const {
+        using Method = detail::TraitMethod<Member>;
+        static_assert(std::same_as<typename Method::Type, T>);
+        if (!provider_ || provider_->lifetime.expired()) {
+            throw std::logic_error("Trait provider is no longer attached");
+        }
+        const auto* component = detail::find_component(entity_, provider_->component);
+        const auto* function = static_cast<const typename Method::Function*>(
+            detail::find_trait_method(provider_->component, typeid(T), typeid(Method)));
+        if (!component || !function) throw std::logic_error("Trait behavior is not bound");
+        return (*function)(*component, std::forward<Args>(args)...);
+    }
+
+private:
+    friend class Entity;
+    Entity entity_;
+    std::optional<detail::TraitProvider> provider_;
+};
+
+class TraitImplementation {
+public:
+    explicit TraitImplementation(std::type_index trait) : trait_(trait) {}
+
+    std::type_index trait() const { return trait_; }
+    bool matches(std::type_index component) const { return !component_ || *component_ == component; }
+
+    const void* method(std::type_index key) const {
+        auto found = methods_.find(key);
+        return found == methods_.end() ? nullptr : found->second.get();
+    }
+
+protected:
+    template <auto Method, auto Member, typename Contract, typename Signature>
+    void bind_member(Behavior<Signature> Contract::*) {
+        using Function = typename detail::TraitMethod<Method>::Function;
+        static_assert(std::same_as<Function, Behavior<Signature>>,
+            "Trait method and Component Behavior signatures must match (with Component self)");
+        static_assert(Method != nullptr && Member != nullptr);
+        if (!matches(typeid(Contract))) throw std::invalid_argument("Trait bindings use different Component types");
+        component_ = typeid(Contract);
+        auto function = std::make_shared<Function>([](const Component& self, auto&&... args) -> decltype(auto) {
+            return self.template call<Member>(std::forward<decltype(args)>(args)...);
+        });
+        if (!methods_.emplace(typeid(detail::TraitMethod<Method>), std::move(function)).second) {
+            throw std::invalid_argument("Duplicate Trait method binding");
+        }
+    }
+
+private:
+    std::type_index trait_;
+    std::optional<std::type_index> component_;
+    std::map<std::type_index, std::shared_ptr<const void>> methods_;
+};
+
+template <typename T>
+class TraitBuilder : public TraitImplementation {
+public:
+    TraitBuilder() : TraitImplementation(typeid(T)) {
+        static_assert(std::derived_from<T, Trait<T>>);
+    }
+
+    template <auto Method, auto Member>
+    TraitBuilder& bind() {
+        static_assert(std::same_as<typename detail::TraitMethod<Method>::Type, T>);
+        bind_member<Method, Member>(Member);
+        return *this;
+    }
+};
+
+template <typename T>
+[[nodiscard]] TraitBuilder<T> implement() { return {}; }
+
+template <typename T>
+std::optional<T> Entity::trait() const {
+    static_assert(std::derived_from<T, Trait<T>>);
+    auto provider = detail::find_trait(*this, typeid(T));
+    if (!provider) return std::nullopt;
+    T result{};
+    auto& base = static_cast<Trait<T>&>(result);
+    base.entity_ = *this;
+    base.provider_ = std::move(provider);
+    return result;
+}
+
 class RequiredPayload {
 public:
     using Copier = std::shared_ptr<void>(*)(const void*);
@@ -214,6 +333,7 @@ struct ComponentDefinition {
     std::vector<RequiredPayload> shared;
     std::vector<RequiredPayload> owned;
     Behavior<void(const Component&)> initializer;
+    std::vector<TraitImplementation> implements;
 };
 
 template <typename T>
@@ -462,18 +582,65 @@ std::uint64_t allocate_id(std::atomic<std::uint64_t>& next_id, const char* exhau
 
 using PayloadKey = std::pair<Entity, std::optional<ComponentId>>;
 using PayloadTable = std::map<PayloadKey, std::shared_ptr<void>>;
-std::map<std::type_index, PayloadTable> payloads;
-std::map<std::type_index, RequiredPayload::Copier> payload_copiers;
+
+
 
 struct Definition {
     std::shared_ptr<const void> definition;
     const std::vector<RequiredPayload>* shared;
     const std::vector<RequiredPayload>* owned;
     const Behavior<void(const Component&)>* initializer;
+    const std::vector<TraitImplementation>* traits;
 };
 
-std::map<std::type_index, Definition> definitions;
-std::map<std::pair<Entity, std::type_index>, Component> components;
+
+auto& payloads() {
+    static std::map<std::type_index, PayloadTable> tables;
+    return tables;
+}
+
+auto& payload_copiers() {
+    static std::map<std::type_index, RequiredPayload::Copier> copiers;
+    return copiers;
+}
+
+auto& definitions() {
+    static std::map<std::type_index, Definition> registry;
+    return registry;
+}
+using ComponentKey = std::pair<Entity, std::type_index>;
+struct ComponentKeyOrder {
+    using is_transparent = void;
+    bool operator()(const ComponentKey& a, const ComponentKey& b) const { return a < b; }
+    bool operator()(const ComponentKey& a, Entity b) const { return a.first < b; }
+    bool operator()(Entity a, const ComponentKey& b) const { return a < b.first; }
+};
+struct ComponentInstance {
+    Component component;
+    std::shared_ptr<const void> trait_lifetime;
+};
+std::map<ComponentKey, ComponentInstance, ComponentKeyOrder> components;
+
+const TraitImplementation* trait_implementation(std::type_index component, std::type_index trait) {
+    const auto& traits = *definitions().at(component).traits;
+    auto found = std::ranges::find(traits, trait, &TraitImplementation::trait);
+    return found == traits.end() ? nullptr : &*found;
+}
+
+std::optional<TraitProvider> find_trait(Entity entity, std::type_index trait) {
+    if (!handles.alive(entity)) return std::nullopt;
+    for (auto it = components.lower_bound(entity); it != components.end() && it->first.first == entity; ++it) {
+        if (trait_implementation(it->first.second, trait)) {
+            return TraitProvider{it->first.second, it->second.trait_lifetime};
+        }
+    }
+    return std::nullopt;
+}
+
+const void* find_trait_method(std::type_index component, std::type_index trait, std::type_index method) {
+    auto implementation = trait_implementation(component, trait);
+    return implementation ? implementation->method(method) : nullptr;
+}
 
 void require_alive(Entity entity) {
     if (!handles.alive(entity)) {
@@ -485,8 +652,8 @@ void* get_payload(Entity entity, std::type_index type, std::optional<ComponentId
     if (!handles.alive(entity)) {
         return nullptr;
     }
-    auto table = payloads.find(type);
-    if (table == payloads.end()) {
+    auto table = payloads().find(type);
+    if (table == payloads().end()) {
         return nullptr;
     }
     auto entry = table->second.find({entity, id});
@@ -494,14 +661,14 @@ void* get_payload(Entity entity, std::type_index type, std::optional<ComponentId
 }
 
 void erase_payloads(Entity entity, std::optional<ComponentId> id) {
-    for (auto& [type, table] : payloads) {
+    for (auto& [type, table] : payloads()) {
         table.erase({entity, id});
     }
 }
 
 void erase_shared_payload(Entity entity, std::type_index type) {
-    auto table = payloads.find(type);
-    if (table == payloads.end()) return;
+    auto table = payloads().find(type);
+    if (table == payloads().end()) return;
     auto entry = table->second.find({entity, std::nullopt});
     if (entry == table->second.end()) return;
     auto value = std::move(entry->second);
@@ -511,7 +678,7 @@ void erase_shared_payload(Entity entity, std::type_index type) {
 void* create_shared_payload(Entity entity, std::type_index type,
                             const std::function<std::shared_ptr<void>()>& construct) {
     require_alive(entity);
-    auto& table = payloads[type];
+    auto& table = payloads()[type];
     PayloadKey key{entity, std::nullopt};
     if (table.contains(key)) {
         throw std::logic_error("Entity already has this shared Payload");
@@ -523,17 +690,23 @@ void* create_shared_payload(Entity entity, std::type_index type,
 }
 
 void register_payload(std::type_index type, RequiredPayload::Copier copier) {
-    payloads.try_emplace(type);
-    payload_copiers.try_emplace(type, copier);
+    payloads().try_emplace(type);
+    payload_copiers().try_emplace(type, copier);
 }
 
 bool is_payload_registered(std::type_index type) {
-    return payloads.contains(type);
+    return payloads().contains(type);
 }
 
 void register_definition(std::type_index type, Definition definition) {
-    if (definitions.contains(type)) {
+    if (definitions().contains(type)) {
         throw std::logic_error("Component type already registered");
+    }
+    std::set<std::type_index> traits;
+    for (const auto& implementation : *definition.traits) {
+        if (!implementation.matches(type) || !traits.emplace(implementation.trait()).second) {
+            throw std::invalid_argument("Invalid or duplicate Trait implementation");
+        }
     }
     for (const auto* requirements : {definition.shared, definition.owned}) {
         std::set<std::type_index> types;
@@ -548,12 +721,12 @@ void register_definition(std::type_index type, Definition definition) {
             register_payload(requirement.type(), requirement.copier());
         }
     }
-    definitions.emplace(type, std::move(definition));
+    definitions().emplace(type, std::move(definition));
 }
 
 const void* find_component_definition(std::type_index type) {
-    auto entry = definitions.find(type);
-    return entry == definitions.end() ? nullptr : entry->second.definition.get();
+    auto entry = definitions().find(type);
+    return entry == definitions().end() ? nullptr : entry->second.definition.get();
 }
 
 void erase_owned_observers(Entity entity, ComponentId id) {
@@ -568,7 +741,7 @@ const Component& create_component(Entity entity, std::type_index type,
     if (components.contains({entity, type})) {
         throw std::logic_error("Entity already has this Component");
     }
-    const auto& definition = definitions.at(type);
+    const auto& definition = definitions().at(type);
     std::set<std::type_index> supplied_types;
     for (const auto& [payload_type, value] : supplied) {
         if (!value || !supplied_types.insert(payload_type).second
@@ -590,7 +763,7 @@ const Component& create_component(Entity entity, std::type_index type,
                                std::optional<ComponentId> component_id) {
         PayloadKey key{entity, component_id};
         for (const auto& requirement : requirements) {
-            auto& table = payloads.at(requirement.type());
+            auto& table = payloads().at(requirement.type());
             if (table.contains(key)) {
                 continue;
             }
@@ -609,16 +782,22 @@ const Component& create_component(Entity entity, std::type_index type,
     try {
         create_payloads(*definition.shared, std::nullopt);
         create_payloads(*definition.owned, id);
-        Component instance{entity, type, id};
-        auto entry = components.emplace(std::pair{entity, type}, instance);
+        for (const auto& implementation : *definition.traits) {
+            if (find_trait(entity, implementation.trait())) {
+                throw std::logic_error("Entity already has a provider for this Trait");
+            }
+        }
+        ComponentInstance instance{Component{entity, type, id}};
+        if (!definition.traits->empty()) instance.trait_lifetime = std::make_shared<bool>();
+        auto entry = components.emplace(std::pair{entity, type}, std::move(instance));
         inserted = entry.second;
         if (!inserted) {
             throw std::logic_error("Entity already has this Component");
         }
         if (*definition.initializer) {
-            (*definition.initializer)(entry.first->second);
+            (*definition.initializer)(entry.first->second.component);
         }
-        return components.at({entity, type});
+        return components.at({entity, type}).component;
     } catch (...) {
         if (inserted) {
             if (id) erase_owned_observers(entity, *id);
@@ -636,7 +815,7 @@ const Component* find_component(Entity entity, std::type_index type) {
         return nullptr;
     }
     auto entry = components.find({entity, type});
-    return entry == components.end() ? nullptr : &entry->second;
+    return entry == components.end() ? nullptr : &entry->second.component;
 }
 
 bool destroy_component(Entity entity, std::type_index type) {
@@ -644,7 +823,7 @@ bool destroy_component(Entity entity, std::type_index type) {
     if (entry == components.end()) {
         return false;
     }
-    if (auto id = entry->second.id()) {
+    if (auto id = entry->second.component.id()) {
         erase_owned_observers(entity, *id);
         erase_payloads(entity, id);
     }
@@ -743,7 +922,7 @@ void publish(Entity emitter, std::type_index type, std::shared_ptr<const void> d
 void replace_payload(Entity entity, std::type_index type, std::shared_ptr<void> replacement,
     std::optional<ComponentId> id = {}) {
     require_alive(entity);
-    auto& entry = payloads.at(type).at({entity, id});
+    auto& entry = payloads().at(type).at({entity, id});
     entry = std::move(replacement);
 }
 
@@ -785,7 +964,7 @@ bool destroy_entity(Entity entity) {
         return entry.first.first == entity;
     });
     detail::handles.release(entity);
-    for (auto& [type, table] : detail::payloads) {
+    for (auto& [type, table] : detail::payloads()) {
         for (;;) {
             auto entry = table.lower_bound({entity, std::nullopt});
             if (entry == table.end() || entry->first.first != entity) break;
@@ -841,7 +1020,7 @@ void define(ComponentDefinition<Contract> definition) {
     auto stored = std::shared_ptr<const ComponentDefinition<Contract>>(
         new ComponentDefinition<Contract>(std::move(definition)));
     detail::register_definition(typeid(Contract), {
-        stored, &stored->shared, &stored->owned, &stored->initializer
+        stored, &stored->shared, &stored->owned, &stored->initializer, &stored->implements
     });
 }
 
@@ -950,12 +1129,12 @@ void Component::set_world(Entity world) const {
     const auto copy = Entity::create(world);
     try {
         copy.set_parent(parent, false);
-        for (auto& [type, table] : detail::payloads) {
+        for (auto& [type, table] : detail::payloads()) {
             if (type == typeid(Parent) || type == typeid(Children) || type == typeid(Child) ||
                 type == typeid(WorldRef) || type == typeid(Observers)) continue;
             auto entry = table.find({source, std::nullopt});
             if (entry != table.end()) {
-                auto value = detail::payload_copiers.at(type)(entry->second.get());
+                auto value = detail::payload_copiers().at(type)(entry->second.get());
                 table.emplace(detail::PayloadKey{copy, std::nullopt}, std::move(value));
             }
         }
