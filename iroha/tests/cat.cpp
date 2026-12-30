@@ -1193,6 +1193,15 @@ void clone_templates() {
     child.set_parent(source, false);
     child.add(TemplateData{"child"});
 
+    const auto detached = clone_tree(source);
+    check(detached != source && detached.world() == world && !detached.get<Parent>(),
+        "Unparented clone did not retain the source World without attaching");
+    check(detached.component<TemplateMarker>() && detached.children().size() == 1
+        && detached.children().front().world() == world
+        && detached.children().front().get<Parent>()->entity == detached,
+        "Unparented clone did not rebuild its subtree");
+    detached.destroy_tree();
+
     const auto copy = clone_tree(source, world);
     check(copy != source && copy.world() == world, "Clone lost independent identity or world");
     check(copy.component<TemplateMarker>() && copy.component<TemplateMarker>()->get<Owned>()->value == 42,
@@ -1204,6 +1213,25 @@ void clone_templates() {
     check(descendants.size() == 1 && descendants.front() != child &&
           descendants.front().get<TemplateData>()->text == "child", "Clone did not copy descendants");
     expect_throw<std::invalid_argument>([&] { (void)clone_tree(source, child); });
+    expect_throw<std::invalid_argument>([&] { (void)clone_tree(world); });
+
+    const auto destination = World::create();
+    int attachments = 0;
+    const auto observer = destination.observe<Children>([&](const StateEvent<Children>& event) {
+        ++attachments;
+        check(event.data->previous->entities.empty() && event.data->current->entities.size() == 1,
+            "Clone attachment did not emit a single insertion");
+        const auto attached = event.data->current->entities.front();
+        check(attached.world() == destination && attached.component<TemplateMarker>()
+            && attached.children().size() == 1 && attached.children().front().world() == destination
+            && attached.children().front().get<TemplateData>()->text == "child",
+            "Destination observed an incomplete clone");
+    });
+    const auto transferred = clone_tree(source, destination);
+    check(attachments == 1 && transferred.get<Parent>()->entity == destination,
+        "Clone did not attach once to its destination");
+    destination.unobserve(observer);
+    destination.destroy_tree();
 
     world.destroy_tree();
 }

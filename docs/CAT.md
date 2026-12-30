@@ -127,7 +127,7 @@ The `entity.add<C>()` overload creates a Component of registered type `C` and re
 
 Given an entity handle, you can retrieve one of its existing components with `entity.component<Greeter>()`. This returns a pointer to the instance, or `nullptr` if it is absent.
 
-Use `clone_tree(source, parent)` to instantiate a template hierarchy in the parent's World. Copy-constructible shared payloads are copied by value, and descendant entities receive fresh identities. Components are initialized with fresh owned data; observers and parent/child links are rebuilt. Entity handles stored inside user payloads retain their values. Cloning a World or cloning into the source subtree is rejected.
+Use `clone_tree(source)` to copy a template hierarchy into the source's World and leave its root unparented. Use `clone_tree(source, parent)` to copy into the parent's World and attach the completed tree. Destination observers see the complete clone in the attachment notification. Copy-constructible shared payloads are copied by value, and descendant entities receive fresh identities. Components are initialized with fresh owned data before their entities are attached. Observers and parent/child links are rebuilt. Entity handles stored inside user payloads retain their values. Cloning a World or cloning into the source subtree is rejected.
 
 ## 4. Observe payload changes
 

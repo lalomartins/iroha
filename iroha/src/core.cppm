@@ -1219,12 +1219,61 @@ void Component::set_world(Entity world) const {
     entity_.set_world(world);
 }
 
-// Clone a template's hierarchy and shared data. Component-owned runtime data is
-// initialized by the copied components; observers and hierarchy links are rebuilt.
+}
+
+namespace iroha::detail {
+
+[[nodiscard]] Entity clone_tree_in_world(Entity source, Entity world, Entity parent) {
+    require_alive(source);
+    if (source.component<World>()) throw std::invalid_argument("Cannot clone a World");
+    const auto copy = Entity::create(world);
+    try {
+        for (auto& [type, table] : payloads()) {
+            if (type == typeid(Parent) || type == typeid(Children) || type == typeid(Child) ||
+                type == typeid(WorldRef) || type == typeid(Observers)) continue;
+            auto entry = table.find({source, std::nullopt});
+            if (entry != table.end()) {
+                auto value = payload_copiers().at(type)(entry->second.get());
+                table.emplace(PayloadKey{copy, std::nullopt}, std::move(value));
+            }
+        }
+
+        std::vector<std::type_index> types;
+        for (const auto& [key, instance] : components) {
+            if (key.first == source && key.second != typeid(ChildOf) && key.second != typeid(Observable)) {
+                types.push_back(key.second);
+            }
+        }
+        for (auto type : types) create_component(copy, type);
+
+        // Snapshot before creating the independent descendants.
+        const auto children = children_of(source);
+        const std::vector<Entity> descendants(children.begin(), children.end());
+        for (auto child : descendants) {
+            (void)clone_tree_in_world(child, world, copy);
+        }
+        if (parent) copy.set_parent(parent, false);
+        return copy;
+    } catch (...) {
+        copy.destroy_tree();
+        throw;
+    }
+}
+
+}
+
+export namespace iroha {
+
+// Clone shared data and descendants, recreating component-owned runtime data.
+// The clone retains its source's World reference and starts unparented.
+[[nodiscard]] Entity clone_tree(Entity source) {
+    return detail::clone_tree_in_world(source, source.world(), Entity::None);
+}
+
+// Build in the destination's World and attach only after the copy is complete.
 [[nodiscard]] Entity clone_tree(Entity source, Entity parent) {
     detail::require_alive(source);
     detail::require_alive(parent);
-    if (source.component<World>()) throw std::invalid_argument("Cannot clone a World");
     for (auto ancestor = std::optional<Entity>{parent}; ancestor;) {
         if (*ancestor == source) throw std::invalid_argument("Cannot clone into the source hierarchy");
         const auto* link = ancestor->get<Parent>();
@@ -1232,38 +1281,7 @@ void Component::set_world(Entity world) const {
     }
 
     const auto world = parent.component<World>() ? parent : parent.world();
-    const auto copy = Entity::create(world);
-    try {
-        copy.set_parent(parent, false);
-        for (auto& [type, table] : detail::payloads()) {
-            if (type == typeid(Parent) || type == typeid(Children) || type == typeid(Child) ||
-                type == typeid(WorldRef) || type == typeid(Observers)) continue;
-            auto entry = table.find({source, std::nullopt});
-            if (entry != table.end()) {
-                auto value = detail::payload_copiers().at(type)(entry->second.get());
-                table.emplace(detail::PayloadKey{copy, std::nullopt}, std::move(value));
-            }
-        }
-
-        std::vector<std::type_index> types;
-        for (const auto& [key, instance] : detail::components) {
-            if (key.first == source && key.second != typeid(ChildOf) && key.second != typeid(Observable)) {
-                types.push_back(key.second);
-            }
-        }
-        for (auto type : types) detail::create_component(copy, type);
-
-        // Snapshot before creating the independent descendants.
-        const auto children = children_of(source);
-        const std::vector<Entity> descendants(children.begin(), children.end());
-        for (auto child : descendants) {
-            (void)clone_tree(child, copy);
-        }
-        return copy;
-    } catch (...) {
-        copy.destroy_tree();
-        throw;
-    }
+    return detail::clone_tree_in_world(source, world, parent);
 }
 
 // The same construction behavior can populate a new or existing entity.
