@@ -1,0 +1,6 @@
+rule("aleph")
+    set_extensions(".aleph")
+    add_orders("aleph", "c++.build.modules.scanner")
+    on_load("build.load")
+    on_prepare_files("build.prepare")
+rule_end()

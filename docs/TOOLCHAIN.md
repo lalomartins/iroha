@@ -24,6 +24,34 @@ xmake project -k compile_commands
 
 Do not migrate the repository to CMake just because a third-party library uses CMake internally. A package can use its upstream build system. Prefer reliable upstream libraries for hard infrastructure problems; do not reimplement Unicode algorithms or OS integration as an exercise.
 
+### Aleph module partitions
+
+An Aleph source currently accepts a single declaration such as `module isekai::journal`. It generates the C++ partition `isekai.journal:types`. The handwritten primary module re-exports it with `export import :types;`.
+
+Use the `aleph` rule and list the `.aleph` file with the target's other sources. An SDK consumer includes the rule from the same SDK directory as its package definitions.
+
+```lua
+local sdk = os.getenv("IROHA_SDK") or "./iroha-sdk"
+includes(path.join(sdk, "sdk-packages.lua"))
+includes(path.join(sdk, "aleph"))
+add_requires("iroha")
+
+target("journal")
+    set_kind("static")
+    add_packages("iroha")
+    add_rules("aleph")
+    add_files("src/journal.cppm", "src/journal.aleph")
+target_end()
+```
+
+Xmake generates the partition under the target's generated-source directory during preparation. The module scanner and `xmake project -k compile_commands` use that generated `.cppm`. A normal build also creates the module binaries used by the compilation database.
+
+When switching build output directories, use a separate `XMAKE_CONFIGDIR` for each one. Xmake 3.1.2 can otherwise retain module paths from the previous directory in the compilation database.
+
+The transformer runs on the host using Xmake's Lua interpreter. To run it separately from a build, use `xmake lua aleph/rules/aleph/transform.lua input.aleph output.cppm`. In a published SDK, the script is `aleph/transform.lua`. The transformer has no dependency on the Iroha runtime or the target toolchain.
+
+Run `xmake test aleph-test/default` for the in-tree smoke app. To exercise the same sources through the published SDK, change to `aleph/tests/sdk`, configure the matching toolchain and mode, and run `xmake test aleph-sdk-test/default`.
+
 ### Clang on Windows
 
 Use `xmake f -c --toolchain=clang` and regenerate the compilation database by building the targets you are editing. When using the MSVC-built Qt kit, the native Clang driver targets `x86_64-pc-windows-msvc` and uses the Microsoft C++ standard library and runtime. This preserves compatibility with the installed Qt binaries. Clang remains the compiler for the project sources.

@@ -26,6 +26,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Could not publish $component" }
     }
     Copy-Item -LiteralPath 'build-rules/sdk-packages.lua', 'build-rules/qt-android-apk.lua' -Destination 'build/sdk'
+    $alephSdk = Join-Path $PSScriptRoot 'build/sdk/aleph'
+    New-Item -ItemType Directory -Force -Path $alephSdk | Out-Null
+    Copy-Item -LiteralPath 'aleph/rules/aleph/xmake.lua', 'aleph/rules/aleph/build.lua', 'aleph/rules/aleph/transform.lua' -Destination $alephSdk
 } finally {
     $env:XMAKE_CONFIGDIR = $previousConfig
     Pop-Location

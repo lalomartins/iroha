@@ -22,7 +22,7 @@ if is_plat("android") then
 end
 
 includes("build-rules/qt-android-apk.lua")
-includes("iroha", "clockwork", "clockwork-qt", "parlay")
+includes("iroha", "clockwork", "clockwork-qt", "parlay", "aleph")
 if not has_config("iroha-sdk") then
     includes("playground")
 end

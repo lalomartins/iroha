@@ -1,0 +1,8 @@
+target("aleph-test")
+    set_kind("binary")
+    set_default(false)
+    add_deps("iroha")
+    add_rules("aleph")
+    add_files("smoke.aleph", "smoke.cppm", "main.cpp")
+    add_tests("default")
+target_end()
