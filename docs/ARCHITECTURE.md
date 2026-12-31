@@ -54,7 +54,7 @@ World distribution eventually forks an existing world using a manifest that sele
 
 ## Aleph and Roji — direction, not a language specification
 
-Separate descriptions of what exists from implementations of what it does. Aleph handles declarations, structure and configuration. Roji handles executable behavior. The current Aleph tool recognizes a module header and generates an empty C++ partition, establishing the build integration before type declarations are designed. See [Aleph module partitions](TOOLCHAIN.md#aleph-module-partitions).
+Separate descriptions of what exists from implementations of what it does. Aleph handles declarations, structure and configuration. Roji handles executable behavior. Aleph currently compiles Trait declarations to a C++ module partition. Handwritten Component Behaviors implement the generated contracts. See [Aleph Traits](ALEPH.md).
 
 Roji's intended inspirations: Kotlin's trailing lambdas and DSL readiness (including possible multiple named lambda arguments), properties, delegation and coroutine communication; Rust's separation of traits, structs and implementations; Rust/Swift-quality pattern matching; destructuring and construction; native compilation rather than JVM/CLR. Async/suspend and useful coordination primitives are expected. Native FFI, sandboxing and explicit unsafe/elevation mechanisms matter. These are design goals, not instructions to implement speculative language features now.
 

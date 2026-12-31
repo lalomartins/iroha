@@ -22,6 +22,8 @@ function load(target)
 end
 
 function prepare(target, sourcebatch)
+    local compiler_files = os.files(path.join(os.scriptdir(), "*.lua"))
+    table.sort(compiler_files)
     for _, sourcefile in ipairs(sourcebatch.sourcefiles) do
         local output = generated_file(target, sourcefile)
         depend.on_changed(function ()
@@ -31,7 +33,7 @@ function prepare(target, sourcebatch)
             changed = not os.isfile(output),
             -- The C++ module scanner has its own dependency stamp for the partition.
             dependfile = target:dependfile(output .. ".aleph-generate"),
-            files = {sourcefile, path.join(os.scriptdir(), "transform.lua"), path.join(os.scriptdir(), "build.lua")}
+            files = table.join({sourcefile}, compiler_files)
         })
     end
 end

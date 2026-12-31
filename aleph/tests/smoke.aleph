@@ -1,1 +1,17 @@
 module aleph::smoke
+
+// The handwritten Component supplies the implementations.
+trait Entry {
+    name: Text!
+    content: ::iroha::Text!
+    unlocked: Bool
+    some_method(foo: Text, expected: String): Bool
+    other_method()
+}
+
+/* Qualified declarations are relative to the module namespace. */
+trait journal::Counts {
+    count: Int!
+    score(base: Float, scale: Double): Double
+    copy_from(source: ::iroha::Entity): Long
+}
