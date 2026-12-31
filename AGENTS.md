@@ -9,6 +9,7 @@ This repository develops a whole experimental technology ecosystem. Iroha is bot
 - Prefer code-first, type-safe APIs and small domain-specific DSLs to opaque configuration blobs, stringly typed dispatch and elaborate meta-frameworks. Tooling should produce inspectable source where appropriate. Aleph declarations and Iroha's eventual dynamic runtime are deliberate exceptions, not reasons to introduce ad hoc reflection today.
 - Do not invent library APIs, tool behavior or verification results. For UI work, distinguish a successful build or headless test from observing an actual running interface. When feasible, launch and interact with the application and verify the resulting state.
 - Keep handoffs concise and concrete: what changed, consequential decisions or deviations, observed results, unresolved issues and any genuinely necessary manual steps. Treat the maintainer as technically competent.
+- If the API changed in a significant way, check if it's relevant to update the agent skill in `skills/iroha-apps`.
 
 ## Architectural guardrails
 
@@ -16,7 +17,7 @@ This repository develops a whole experimental technology ecosystem. Iroha is bot
 - Favor cooperating, largely independent systems over mandatory layered hierarchies. Separate domain meaning from general infrastructure; do not force unrelated products into a universal abstraction.
 - Keep state, behavior and interaction inspectable and testable without physical devices where practical. Do not make agents or tests simulate screen coordinates to perform semantic operations.
 - Follow the current milestone, not the entire eventual ecosystem. Build real vertical slices; preserve known boundaries without implementing hypothetical future machinery.
-- The initial projects are ordinary C++ libraries and applications. Do not introduce a fake Iroha runtime, Aleph/Roji parser, custom ECS or full Axiom framework merely to anticipate the roadmap.
+- The initial projects are ordinary C++ libraries and applications. Do not introduce a fake Iroha runtime, Roji parser, custom ECS or full Axiom framework merely to anticipate the roadmap.
 
 ## Read only the relevant context
 
