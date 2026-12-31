@@ -1,0 +1,74 @@
+# Aleph in C++ applications
+
+Keep app contracts in `.aleph` and executable code in the matching C++ primary module. A typical journal module looks like this.
+
+```text
+module game::journal
+
+trait Entry {
+    content: Text!
+    unlocked: Bool
+}
+
+payload EntryContent {
+    content: Text
+    unlocked = false
+}
+
+component EntryComp {
+    implement Entry
+    own EntryContent
+    reveal()
+}
+```
+
+Methods take named parameters (`find(name: String): Entity`). Omit the return type for void. Payload fields can specify a type, infer it from a literal default, or specify both. `T[]` maps to `std::vector<T>` in Payloads and `std::span<const T>` in Behavior signatures and Properties. Copy a span's elements if they must outlive the call or backing storage. `Map<K, V>` maps to `std::map<K, V>`. Use `require` for shared Payloads and `own` for Component-owned Payloads. `transient` and `persistent` describe future persistence semantics.
+
+Definitions use unqualified names in the current namespace. Use top-level imports such as `import parlay` for cross-module references and application initialization dependencies. Iroha and the current root are implicit. In `game::journal`, `objects::Name` refers to `game::objects::Name` unless `objects` is imported as a top-level module. Aleph's leading `::objects::Name` forces lookup under `game`.
+
+```cpp
+export module game.journal;
+export import :types;
+import iroha;
+
+namespace game::journal {
+void implement_module() {
+    iroha::implement<EntryComp>({
+        .Entry = {
+            .get = {
+                .content = [](const iroha::Component& self) {
+                    return self.get<EntryContent>()->content;
+                },
+                .unlocked = [](const iroha::Component& self) {
+                    return self.get<EntryContent>()->unlocked;
+                },
+            },
+            .set = {
+                .unlocked = [](const iroha::Component& self, bool value) {
+                    self.update<EntryContent>([value](EntryContent& next) { next.unlocked = value; });
+                },
+            },
+        },
+        .behaviors = {
+            .reveal = [](const iroha::Component& self) {
+                self.update<EntryContent>([](EntryContent& next) { next.unlocked = true; });
+            },
+        },
+    });
+}
+}
+```
+
+Within a Trait group, put method bodies in `.behaviors`, getters in `.get`, and setters in `.set`. Use declaration order for C++ designated initializers within each group. Trait group names use the final segment of the Trait name, with numeric suffixes such as `_2` for collisions. Use the top-level `.initializer` for per-instance setup after Payload construction. Callers use ordinary Iroha APIs such as `entity.add<EntryComp>()` and `entity.trait<Entry>()`.
+
+## Xmake and startup
+
+- An SDK consumer includes `path.join(sdk, "sdk-packages.lua")` and `path.join(sdk, "aleph")`. Targets that own Aleph files use `add_rules("aleph")` and list those files in `add_files(...)` alongside their handwritten modules.
+- On the executable target, add `add_rules("aleph.app", {namespace = "game"})`. It discovers Aleph files in the executable and its Xmake dependencies. Both the `:types` partitions and `app.generated` are generated before module scanning in the build directory.
+- In `main`, `import app.generated;` and call `init_iroha();` before using registered types. Generated startup initializes Iroha, follows the Aleph imports for top-level dependency order, and calls the local groups. A group registers its declared Payloads before executing its `implement_module()` hooks. Imported native libraries expose a top-level `init_module()` hook. Clockwork and Parlay already provide theirs. Generated startup guards calls centrally.
+
+## Native C++ Components
+
+Handwritten contracts still use `iroha::define(iroha::ComponentDefinition<C>{...})`. Specify `.behaviors`, `.shared`, `.owned`, `.initializer`, and `.implements` as needed. A native Trait derives from `iroha::Trait<T>`. Forward methods with `call<&T::method>(...)` and bind them with `iroha::implement<T>().bind<&T::method, &C::behavior>()` in `.implements`. Declare `iroha::Property<Value, &T::get_value>{*this}` for read-only Properties and add a setter as the third template argument for writable ones. A native requirement can use `require_payload<T>(factory)` with a factory returning `std::unique_ptr<T>`.
+
+For working module and SDK examples, see [the source index](source-index.md).

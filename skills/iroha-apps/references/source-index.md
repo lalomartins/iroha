@@ -7,7 +7,9 @@ For `Text`, MF2 catalogs, or locale configuration, start with `docs/LOCALIZATION
 | Need | File | Search anchors |
 |---|---|---|
 | CAT API and behavior examples | `docs/CAT.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, Trait properties, Events, `observe`, World and clock examples |
-| App-level Trait and Property example | `src/items.cppm` in the Isekai checkout, with callers in `src/console.cppm` and `src/ui.cpp` | `Item`, `ItemComp`, `implement<Item>`, `trait<items::Item>` |
+| Aleph app contracts, C++ implementations and startup | `docs/ALEPH.md`, `aleph/tests/smoke.aleph`, `aleph/tests/smoke.cppm`, `aleph/tests/objects.aleph`, `aleph/tests/main.cpp` | `EntryComp`, `implement_module`, `implement<EntryComp>`, `app.generated`, `init_iroha` |
+| Aleph Xmake and SDK wiring | `docs/TOOLCHAIN.md`, `aleph/tests/xmake.lua`, `aleph/tests/sdk/xmake.lua`, `aleph/rules/aleph/xmake.lua` | `aleph`, `aleph.app`, generated sources, module scanning |
+| App-level Trait and Property usage | `src/items.cppm` in the Isekai checkout, with callers in `src/console.cppm` and `src/ui.cpp` | `Item`, `ItemComp`, `trait<items::Item>` |
 | Entity, component, payload, events, factories, world, clock, registry, history | `iroha/src/core.cppm` | `class Entity`, `class Component`, `component_behaviors`, `StateEvent`, `after_events`, `struct Factory`, `WorldClock`, `HistoryState` |
 | Hierarchy and cleanup | `iroha/src/hierarchy.cppm` | `register_hierarchy`, `set_parent`, `set_child`, `children_of`, `destroy_tree` |
 | Iroha public module entry and semantic fixtures | `iroha/src/iroha.cppm`, `iroha/tests/cat.cpp` | Module re-exports, lifecycle, observation, clocks, `verify_history` |
