@@ -260,6 +260,9 @@ private:
     Trait<Owner> binding_;
 };
 
+template <typename Contract>
+const Contract& component_behaviors();
+
 class TraitImplementation {
 public:
     explicit TraitImplementation(std::type_index trait) : trait_(trait) {}
@@ -273,20 +276,36 @@ public:
     }
 
 protected:
+    template <auto Method, typename Contract, typename Callable>
+    void store_binding(Callable&& callable) {
+        if (!matches(typeid(Contract))) throw std::invalid_argument("Trait bindings use different Component types");
+        component_ = typeid(Contract);
+        using Function = typename detail::TraitMethod<Method>::Function;
+        auto function = std::make_shared<Function>(std::forward<Callable>(callable));
+        if (!methods_.emplace(typeid(detail::TraitMethod<Method>), std::move(function)).second) {
+            throw std::invalid_argument("Duplicate Trait method binding");
+        }
+    }
+
     template <auto Method, auto Member, typename Contract, typename Signature>
     void bind_member(Behavior<Signature> Contract::*) {
         using Function = typename detail::TraitMethod<Method>::Function;
         static_assert(std::same_as<Function, Behavior<Signature>>,
             "Trait method and Component Behavior signatures must match (with Component self)");
         static_assert(Method != nullptr && Member != nullptr);
-        if (!matches(typeid(Contract))) throw std::invalid_argument("Trait bindings use different Component types");
-        component_ = typeid(Contract);
-        auto function = std::make_shared<Function>([](const Component& self, auto&&... args) -> decltype(auto) {
+        store_binding<Method, Contract>([](const Component& self, auto&&... args) -> decltype(auto) {
             return self.template call<Member>(std::forward<decltype(args)>(args)...);
         });
-        if (!methods_.emplace(typeid(detail::TraitMethod<Method>), std::move(function)).second) {
-            throw std::invalid_argument("Duplicate Trait method binding");
-        }
+    }
+
+    template <auto Method, auto Group, auto Member, typename Contract, typename Fields, typename Signature>
+    void bind_member(Fields Contract::*, Behavior<Signature> Fields::*) {
+        static_assert(std::same_as<typename detail::TraitMethod<Method>::Function, Behavior<Signature>>,
+            "Trait method and Component Behavior signatures must match (with Component self)");
+        static_assert(Method != nullptr && Group != nullptr && Member != nullptr);
+        store_binding<Method, Contract>([](const Component& self, auto&&... args) -> decltype(auto) {
+            return ((component_behaviors<Contract>().*Group).*Member)(self, std::forward<decltype(args)>(args)...);
+        });
     }
 
 private:
@@ -306,6 +325,13 @@ public:
     TraitBuilder& bind() {
         static_assert(std::same_as<typename detail::TraitMethod<Method>::Type, T>);
         bind_member<Method, Member>(Member);
+        return *this;
+    }
+
+    template <auto Method, auto Group, auto Member>
+    TraitBuilder& bind() {
+        static_assert(std::same_as<typename detail::TraitMethod<Method>::Type, T>);
+        bind_member<Method, Group, Member>(Group, Member);
         return *this;
     }
 };

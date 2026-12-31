@@ -8,6 +8,8 @@ trait Entry {
     name: Text!
     content: iroha::Text!
     unlocked: Bool
+    tree_path: String[]!
+    replace_path(values: String[])
     some_method(foo: Text, expected: String): Bool
     other_method()
 }
@@ -27,4 +29,32 @@ trait Qualification {
     forced: ::shared::Name!
     mixed: Pair<objects::Name, Pair<::objects::Name, iroha::Children>>!
     qualify(value: ::objects::Name): objects::Name
+}
+
+payload EntryContent {
+    content: Text = "An entry"
+    unlocked = false
+    calls = 0
+    tree_path: String[]
+    counts: Map<String, Int>
+    revision: Long = 5
+    stats: EntryStats
+}
+
+payload EntryStats {
+    score: Float = 1.25
+}
+
+payload Cache {
+    enabled: Bool = true
+}
+
+component EntryComp {
+    implement Entry
+    implement Counts
+    implement objects::Tagged
+    require objects::Name
+    require transient Cache
+    own persistent EntryContent
+    additional_method(): Float
 }

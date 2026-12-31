@@ -26,7 +26,7 @@ Do not migrate the repository to CMake just because a third-party library uses C
 
 ### Aleph module partitions
 
-An Aleph source starts with a header such as `module isekai::journal` and can declare [Traits](ALEPH.md). It generates the C++ partition `isekai.journal:types`. The handwritten primary module re-exports it with `export import :types;`.
+An Aleph source starts with a header such as `module isekai::journal` and can declare [Traits, Payloads, and Components](ALEPH.md). It generates the C++ partition `isekai.journal:types`. The handwritten primary module re-exports it with `export import :types;`.
 
 Use the `aleph` rule and list the `.aleph` file with the target's other sources. An SDK consumer includes the rule from the same SDK directory as its package definitions.
 

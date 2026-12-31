@@ -39,7 +39,12 @@ function main(tokens)
             until not accept(",")
             expect(">")
         end
-        return {parts = parts, root_relative = root_relative, arguments = arguments}
+        local type_ref = {kind = "named", parts = parts, root_relative = root_relative, arguments = arguments}
+        while accept("[") do
+            expect("]")
+            type_ref = {kind = "array", element = type_ref, location = parts[1]}
+        end
+        return type_ref
     end
 
     local function parameters()
@@ -54,17 +59,53 @@ function main(tokens)
         return result
     end
 
-    local function member()
-        local name = expect("identifier")
-        if accept(":") then
-            local type_name = type_reference()
-            return {kind = "property", name = name, type = type_name, readonly = accept("!") ~= nil}
-        end
+    local function method(name)
         expect("(")
         local params = parameters()
         local result
         if accept(":") then result = type_reference() end
         return {kind = "method", name = name, parameters = params, result = result}
+    end
+
+    local function trait_member(name)
+        if accept(":") then
+            local type_name = type_reference()
+            return {kind = "property", name = name, type = type_name, readonly = accept("!") ~= nil}
+        end
+        return method(name)
+    end
+
+    local function literal()
+        local value = accept("string") or accept("integer") or accept("real")
+        if value then return value end
+        local boolean = accept("identifier", "true") or accept("identifier", "false")
+        if boolean then
+            boolean.kind = "boolean"
+            return boolean
+        end
+        local found = tokens[index]
+        raise("%s:%d:%d: expected a string, number, or Bool literal", found.file, found.line, found.column)
+    end
+
+    local function payload_field(name)
+        local type_name
+        if accept(":") then type_name = type_reference() end
+        local default
+        if accept("=") then default = literal()
+        elseif not type_name then expect("=") end
+        return {kind = "field", name = name, type = type_name, default = default}
+    end
+
+    local function component_member(name)
+        if name.text == "implement" then
+            return {kind = "implement", type = type_reference()}
+        end
+        if name.text == "require" or name.text == "own" then
+            local transient = accept("identifier", "transient") ~= nil
+            if not transient then accept("identifier", "persistent") end
+            return {kind = name.text, type = type_reference(), transient = transient}
+        end
+        return method(name)
     end
 
     expect("identifier", "module")
@@ -76,20 +117,25 @@ function main(tokens)
         reject_qualification("imports must name a top-level module")
         accept(";")
     end
-    local traits = {}
+    local declarations = {}
+    local members_for = {trait = trait_member, payload = payload_field, component = component_member}
     while not accept("eof") do
-        expect("identifier", "trait")
+        local kind = expect("identifier")
+        local parse_member = members_for[kind.text]
+        if not parse_member then
+            raise("%s:%d:%d: expected trait, payload, or component", kind.file, kind.line, kind.column)
+        end
         local name = expect("identifier")
-        reject_qualification("trait definitions must use an unqualified name")
+        reject_qualification(kind.text .. " definitions must use an unqualified name")
         expect("{")
         local members = {}
         while not accept("}") do
             if tokens[index].kind == "eof" then expect("}") end
-            members[#members + 1] = member()
+            members[#members + 1] = parse_member(expect("identifier"))
             accept(";")
         end
-        traits[#traits + 1] = {name = name, members = members}
+        declarations[#declarations + 1] = {kind = kind.text, name = name, members = members}
         accept(";")
     end
-    return {module = module, imports = imports, traits = traits}
+    return {module = module, imports = imports, declarations = declarations}
 end

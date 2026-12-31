@@ -10,7 +10,10 @@ local function declare(names, token, kind)
 end
 
 local function identifier(token)
-    if token.text == "module" or token.text == "trait" or token.text == "import" then
+    if token.text == "module" or token.text == "trait" or token.text == "import"
+        or token.text == "payload" or token.text == "component" or token.text == "implement"
+        or token.text == "require" or token.text == "own" or token.text == "transient"
+        or token.text == "persistent" or token.text == "true" or token.text == "false" then
         fail(token, "reserved identifier '" .. token.text .. "'")
     end
     return token.text
@@ -25,7 +28,11 @@ local function qualified_name(tokens)
 end
 
 local function resolve_type(syntax, root, imported)
+    if syntax.kind == "array" then
+        return {kind = "array", element = resolve_type(syntax.element, root, imported), location = syntax.location}
+    end
     local result = qualified_name(syntax.parts)
+    result.kind = "named"
     if syntax.root_relative or (#result.parts > 1 and not imported[result.parts[1]]) then
         table.insert(result.parts, 1, root.text)
         result.locations = table.join({root}, result.locations)
@@ -38,8 +45,28 @@ local function resolve_type(syntax, root, imported)
     return result
 end
 
+local inferred_types = {boolean = "Bool", string = "String", integer = "Int", real = "Double"}
+
+local function default_value(literal)
+    if not literal then return nil end
+    local value = literal.value
+    if literal.kind == "boolean" then value = literal.text == "true" end
+    if literal.kind == "integer" or literal.kind == "real" then value = literal.text end
+    return {kind = literal.kind, value = value, location = literal}
+end
+
+local function type_key(type_ref, namespace)
+    if type_ref.kind == "array" then return type_key(type_ref.element, namespace) .. "[]" end
+    local name = table.concat(type_ref.parts, "::")
+    if not type_ref.absolute then name = namespace .. "::" .. name end
+    if #type_ref.arguments == 0 then return name end
+    local arguments = {}
+    for _, argument in ipairs(type_ref.arguments) do arguments[#arguments + 1] = type_key(argument, namespace) end
+    return name .. "<" .. table.concat(arguments, ",") .. ">"
+end
+
 function main(syntax)
-    local model = {namespace = qualified_name(syntax.module), imports = {}, traits = {}}
+    local model = {namespace = qualified_name(syntax.module), imports = {}, declarations = {}}
     local root = syntax.module[1]
     local imported = {}
     local function import_module(token)
@@ -56,32 +83,76 @@ function main(syntax)
     for _, token in ipairs(syntax.imports) do import_module(token) end
 
     local declarations = {}
-    for _, declaration in ipairs(syntax.traits) do
-        declare(declarations, declaration.name, "trait")
-        local trait = {name = identifier(declaration.name), location = declaration.name, members = {}}
-        local members = {}
+    local namespace = table.concat(model.namespace.parts, "::")
+    for _, declaration in ipairs(syntax.declarations) do
+        local name = identifier(declaration.name)
+        local qualified = namespace .. "::" .. name
+        if declarations[qualified] then fail(declaration.name, "duplicate declaration '" .. name .. "'") end
+        declarations[qualified] = declaration.kind
+    end
+    local function resolve(syntax_type)
+        return resolve_type(syntax_type, root, imported)
+    end
+    for _, declaration in ipairs(syntax.declarations) do
+        local entry = {
+            kind = declaration.kind, name = declaration.name.text, location = declaration.name,
+            members = {}, implements = {}, requirements = {}
+        }
+        local members, implementations = {}, {}
+        local requirements = {require = {}, own = {}}
         for _, member in ipairs(declaration.members) do
-            declare(members, member.name, "member")
-            local contract = {kind = member.kind, name = identifier(member.name), location = member.name}
-            if member.kind == "property" then
-                contract.type = resolve_type(member.type, root, imported)
-                contract.readonly = member.readonly
-            else
-                contract.result = member.result and resolve_type(member.result, root, imported)
-                contract.parameters = {}
-                local parameters = {}
-                for _, parameter in ipairs(member.parameters) do
-                    declare(parameters, parameter.name, "parameter")
-                    contract.parameters[#contract.parameters + 1] = {
-                        name = identifier(parameter.name),
-                        type = resolve_type(parameter.type, root, imported),
-                        location = parameter.name
+            if member.kind == "implement" or member.kind == "require" or member.kind == "own" then
+                local type_ref = resolve(member.type)
+                local key = type_key(type_ref, namespace)
+                local known = declarations[key]
+                local location = member.type.location or member.type.parts[1]
+                if member.kind == "implement" then
+                    if type_ref.kind ~= "named" or (known and known ~= "trait") then
+                        fail(location, "implement requires a Trait type")
+                    end
+                    if implementations[key] then fail(location, "duplicate Trait implementation '" .. key .. "'") end
+                    implementations[key] = true
+                    entry.implements[#entry.implements + 1] = {type = type_ref, location = location}
+                else
+                    if known and known ~= "payload" then fail(location, "require and own expect a Payload type") end
+                    local same_storage = requirements[member.kind]
+                    if same_storage[key] then fail(location, "duplicate Payload requirement '" .. key .. "'") end
+                    same_storage[key] = true
+                    entry.requirements[#entry.requirements + 1] = {
+                        type = type_ref, owned = member.kind == "own", transient = member.transient, location = location
                     }
                 end
+            else
+                declare(members, member.name, "member")
+                local contract = {kind = member.kind, name = identifier(member.name), location = member.name}
+                if member.kind == "property" then
+                    contract.type = resolve(member.type)
+                    contract.readonly = member.readonly
+                elseif member.kind == "field" then
+                    contract.default = default_value(member.default)
+                    if member.type then
+                        contract.type = resolve(member.type)
+                    else
+                        contract.type = {
+                            kind = "named", parts = {inferred_types[member.default.kind]},
+                            locations = {member.default}, arguments = {}
+                        }
+                    end
+                else
+                    contract.result = member.result and resolve(member.result)
+                    contract.parameters = {}
+                    local parameters = {}
+                    for _, parameter in ipairs(member.parameters) do
+                        declare(parameters, parameter.name, "parameter")
+                        contract.parameters[#contract.parameters + 1] = {
+                            name = identifier(parameter.name), type = resolve(parameter.type), location = parameter.name
+                        }
+                    end
+                end
+                entry.members[#entry.members + 1] = contract
             end
-            trait.members[#trait.members + 1] = contract
         end
-        model.traits[#model.traits + 1] = trait
+        model.declarations[#model.declarations + 1] = entry
     end
     return model
 end

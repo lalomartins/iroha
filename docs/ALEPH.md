@@ -1,6 +1,6 @@
 # Aleph declarations
 
-Aleph declares typed contracts. A source file starts with a module header, followed by optional imports and Trait declarations.
+Aleph declares Traits, Payloads, and Components. A source file starts with a module header, followed by optional imports and declarations.
 
 ```text
 module isekai::journal
@@ -40,12 +40,61 @@ An imported top-level name takes precedence over a sibling of the same name. In 
 | `Float`, `Double` | `float`, `double` |
 | `Text`, `Entity` | `iroha::Text`, `iroha::Entity` |
 | `Pair<A, B>` | `std::pair<A, B>` |
+| `Map<K, V>` | `std::map<K, V>` |
+| `T[]` | `std::vector<T>` in Payloads, `std::span<const T>` in Behavior signatures and Trait Properties |
 
 Unqualified types outside this table use ordinary C++ name lookup in the current namespace. Aleph reports lexical, syntax, duplicate-name, and generated-name errors with the source file, line, and column.
 
+## Payloads and Components
+
+```text
+payload EntryContent {
+    content: Text
+    unlocked = false
+    tree_path: String[]
+    counts: Map<String, Int>
+}
+
+payload Cache {
+    valid = false
+}
+
+component EntryComp {
+    implement Entry
+    require objects::Name
+    require transient Cache
+    own EntryContent
+    additional_method(): Float
+}
+```
+
+Payload fields accept string, Bool, integer, and real defaults. A field with a type and no literal default is value-initialized. A literal without a type annotation infers `String`, `Bool`, `Int`, or `Double`. A string default on an explicitly typed `Text` field becomes literal text.
+
+Use `require` for shared Payloads and `own` for Component-owned Payloads. Requirements are persistent by default, and `persistent` spells out that default. `transient` is recorded in the compiler's semantic model. All three forms use ordinary CAT Payload storage today.
+
+A Component can implement multiple Traits, including generated Traits from imported modules. Supply C++ implementations in the aggregate passed to the generated `EntryComp::definition(...)`, then register it with `iroha::define`. Each Trait has a group named after its unqualified name. If that name is already used, the generator appends `_2`, `_3`, and so on. Additional Behaviors are direct members of the Component contract. The helper also accepts an optional CAT initializer as its second argument.
+
+```cpp
+iroha::define(EntryComp::definition({
+    .Entry = {
+        .get_name = [](const iroha::Component& self) {
+            return iroha::Text{iroha::TextLiteral{self.shared<objects::Name>()->value}};
+        },
+        .get_content = [](const iroha::Component& self) { return self.get<EntryContent>()->content; },
+        .get_unlocked = [](const iroha::Component& self) { return self.get<EntryContent>()->unlocked; },
+        .set_unlocked = [](const iroha::Component& self, bool value) { self.get<EntryContent>()->unlocked = value; },
+        .some_method = [](const iroha::Component&, iroha::Text foo) { return !foo.source().empty(); },
+        .other_method = [](const iroha::Component&) {},
+    },
+    .additional_method = [](const iroha::Component&) { return 1.0f; },
+}));
+```
+
+Behavior array parameters and results borrow contiguous storage. A getter can return a span or a reference to a vector stored in a Payload. Keep that storage alive and stable while callers use the view. Copy a span's elements before keeping them beyond a call or using them in queued work.
+
 ## Implement a contract in C++
 
-Re-export the generated `:types` partition from the handwritten primary module with `export import :types;`. Bind each generated Trait method to a Component Behavior. Generated accessors use `get_<property>` and, for writable Properties, `set_<property>`. The Behavior signature prepends `const iroha::Component&` to the Aleph parameters. Values are passed by value, and property setters return `void`.
+Re-export the generated `:types` partition from the handwritten primary module with `export import :types;`. Generated accessors use `get_<property>` and, for writable Properties, `set_<property>`. The Behavior signature prepends `const iroha::Component&` to the Aleph parameters. Values are passed by value, and property setters return `void`. When a Component is declared in C++, bind the generated Trait methods using ordinary CAT registration.
 
 ```cpp
 // In ComponentDefinition<EntryComp>:
@@ -68,4 +117,6 @@ if (auto entry = entity.trait<Entry>()) {
 }
 ```
 
-See the [runnable smoke test](../aleph/tests/main.cpp) for complete bindings and [Xmake integration](TOOLCHAIN.md#aleph-module-partitions) for in-tree and SDK builds. Run the name resolution and diagnostic tests with `xmake lua aleph/tests/names.lua`.
+The smoke test uses two Aleph modules and a C++ Behavior implementation. [Journal declarations](../aleph/tests/smoke.aleph), [imported declarations](../aleph/tests/objects.aleph), [Behavior implementations](../aleph/tests/main.cpp).
+
+See [Xmake integration](TOOLCHAIN.md#aleph-module-partitions) for in-tree and SDK builds. Use `xmake lua aleph/tests/names.lua` and `xmake lua aleph/tests/payloads.lua` for resolver, semantic model, and diagnostic tests.

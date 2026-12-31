@@ -1,0 +1,9 @@
+module objects
+
+payload Name {
+    value = "Journal"
+}
+
+trait Tagged {
+    tag: String!
+}

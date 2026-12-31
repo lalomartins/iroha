@@ -7,7 +7,8 @@ local builtin_types = {
     Double = "double",
     Text = "::iroha::Text",
     Entity = "::iroha::Entity",
-    Pair = "::std::pair"
+    Pair = "::std::pair",
+    Map = "::std::map"
 }
 
 local reserved = {}
@@ -37,13 +38,17 @@ local function cpp_name(name)
     return (name.absolute and "::" or "") .. table.concat(name.parts, "::")
 end
 
-local function cpp_type(type_ref)
+local function cpp_type(type_ref, payload)
     if not type_ref then return "void" end
+    if type_ref.kind == "array" then
+        local element = cpp_type(type_ref.element, payload)
+        return payload and "::std::vector<" .. element .. ">" or "::std::span<const " .. element .. ">"
+    end
     local name = type_ref.parts[1]
     local builtin = not type_ref.absolute and builtin_types[name]
     local count = #type_ref.arguments
     if builtin then
-        local arity = name == "Pair" and 2 or 0
+        local arity = (name == "Pair" or name == "Map") and 2 or 0
         if count ~= arity then
             fail(type_ref.locations[1], "type '" .. name .. "' expects " .. arity .. " type arguments")
         end
@@ -52,13 +57,16 @@ local function cpp_type(type_ref)
     if count == 0 then return result end
     local arguments = {}
     for _, argument in ipairs(type_ref.arguments) do
-        arguments[#arguments + 1] = cpp_type(argument)
+        arguments[#arguments + 1] = cpp_type(argument, payload)
     end
     return result .. "<" .. table.concat(arguments, ", ") .. ">"
 end
 
 local function validate_members(trait, owner)
-    local taken = {call = true, entity = true, is_alive = true, [owner] = true}
+    local taken = {
+        call = true, entity = true, is_alive = true, AlephBehaviors = true, aleph_implementation = true,
+        [owner] = true
+    }
     local function reserve(name, location)
         cpp_identifier(name, location)
         if taken[name] then fail(location, "C++ Trait member name collision for '" .. name .. "'") end
@@ -73,15 +81,103 @@ local function validate_members(trait, owner)
     end
 end
 
+local function string_literal(value)
+    return '"' .. value:gsub('[%c"\\]', function (char)
+        if char == '"' or char == "\\" then return "\\" .. char end
+        return string.format("\\%03o", char:byte())
+    end) .. '"'
+end
+
+local function cpp_default(field)
+    local literal = field.default
+    if not literal then return "{}" end
+    local ref = field.type
+    local name = ref.kind == "named" and not ref.absolute and ref.parts[1]
+    local type_name = cpp_type(ref, true)
+    local text = type_name == "::iroha::Text"
+    local scalar = name == "Bool" or name == "String" or name == "Int" or name == "Long"
+        or name == "Float" or name == "Double" or text
+    local matches = (literal.kind == "string" and (name == "String" or text))
+        or (literal.kind == "boolean" and name == "Bool")
+        or ((literal.kind == "integer" or literal.kind == "real") and (name == "Float" or name == "Double"))
+        or (literal.kind == "integer" and (name == "Int" or name == "Long"))
+    if (scalar and not matches) or ref.kind == "array" or name == "Map" or name == "Pair" then
+        fail(literal.location, "literal default does not match the field type")
+    end
+    if literal.kind == "string" then
+        local value = string_literal(literal.value)
+        if text then value = "::iroha::TextLiteral{::std::string{" .. value .. ", " .. #literal.value .. "}}" end
+        if name == "String" then value = value .. ", " .. #literal.value end
+        return "{" .. value .. "}"
+    end
+    if literal.kind == "boolean" then return literal.value and "{true}" or "{false}" end
+
+    local sign, digits, suffix = literal.value:match("^([+-]?)(%d+)(.*)$")
+    digits = digits:gsub("^0+", "")
+    if digits == "" then digits = "0" end
+    local number = (sign == "-" and "-" or "") .. digits .. suffix
+    if name == "Int" or name == "Long" then
+        local limit = name == "Int" and "2147483647" or "9223372036854775807"
+        if sign == "-" then limit = name == "Int" and "2147483648" or "9223372036854775808" end
+        if #digits > #limit or (#digits == #limit and digits > limit) then
+            fail(literal.location, "integer default is out of range for " .. name)
+        end
+        if number == "-9223372036854775808" then return "{-9223372036854775807LL - 1}" end
+        if name == "Long" then number = number .. "LL" end
+    elseif name == "Float" or name == "Double" then
+        if suffix == "" then number = number .. ".0" end
+        if name == "Float" then number = number .. "f" end
+    end
+    return "{" .. number .. "}"
+end
+
+local function behavior_field(result, name, parameters)
+    local signature = {"const ::iroha::Component&"}
+    for _, parameter in ipairs(parameters) do signature[#signature + 1] = cpp_type(parameter.type) end
+    return "::iroha::Behavior<" .. result .. "(" .. table.concat(signature, ", ") .. ")> " .. name .. ";"
+end
+
+local function payload_order(payloads, namespace)
+    local named, active, done, ordered = {}, {}, {}, {}
+    for _, payload in ipairs(payloads) do
+        named[payload.name] = payload
+        named["::" .. namespace .. "::" .. payload.name] = payload
+    end
+    local visit
+    local function dependency(type_ref)
+        -- A vector can hold a forward-declared element, including a recursive Payload.
+        if type_ref.kind == "array" then return end
+        local payload = named[cpp_name(type_ref)]
+        if payload and (type_ref.absolute or not builtin_types[type_ref.parts[1]]) then
+            visit(payload, type_ref.locations[1])
+        end
+        for _, argument in ipairs(type_ref.arguments) do dependency(argument) end
+    end
+    visit = function (payload, location)
+        if done[payload] then return end
+        if active[payload] then fail(location, "cyclic by-value Payload reference to '" .. payload.name .. "'") end
+        active[payload] = true
+        for _, field in ipairs(payload.members) do dependency(field.type) end
+        active[payload] = nil
+        done[payload] = true
+        ordered[#ordered + 1] = payload
+    end
+    for _, payload in ipairs(payloads) do visit(payload, payload.location) end
+    return ordered
+end
+
 function main(model)
     local namespace = cpp_name(model.namespace)
     local module = table.concat(model.namespace.parts, ".")
     local out = {"module;", ""}
     local function line(text) out[#out + 1] = text or "" end
-    if #model.traits > 0 then
+    if #model.declarations > 0 then
         line("#include <cstdint>")
+        line("#include <map>")
+        line("#include <span>")
         line("#include <string>")
         line("#include <utility>")
+        line("#include <vector>")
         line()
     end
     line("export module " .. module .. ":types;")
@@ -90,23 +186,40 @@ function main(model)
         line("import " .. cpp_identifier(imported.text, imported) .. ";")
     end
     line()
-    if #model.traits == 0 then
+    if #model.declarations == 0 then
         line("export namespace " .. namespace .. " {}")
         return table.concat(out, "\n") .. "\n"
     end
 
     line("export namespace " .. namespace .. " {")
-    for _, trait in ipairs(model.traits) do
-        line("struct " .. cpp_identifier(trait.name, trait.location) .. ";")
+    local payloads, traits, components, local_traits = {}, {}, {}, {}
+    local sections = {payload = payloads, trait = traits, component = components}
+    for _, declaration in ipairs(model.declarations) do
+        line("struct " .. cpp_identifier(declaration.name, declaration.location) .. ";")
+        local section = sections[declaration.kind]
+        section[#section + 1] = declaration
+        if declaration.kind == "trait" then local_traits[declaration.name] = true end
     end
     line()
 
+    for _, payload in ipairs(payload_order(payloads, namespace)) do
+        line("struct " .. payload.name .. " {")
+        for _, field in ipairs(payload.members) do
+            cpp_identifier(field.name, field.location)
+            if field.name == payload.name then fail(field.location, "field matches its Payload name") end
+            line("    " .. cpp_type(field.type, true) .. " " .. field.name .. cpp_default(field) .. ";")
+        end
+        line("};")
+        line()
+    end
+
     local definitions = {}
-    for _, trait in ipairs(model.traits) do
+    for _, trait in ipairs(traits) do
         local name = trait.name
         local owner = "::" .. namespace .. "::" .. name
         validate_members(trait, name)
         line("struct " .. name .. " : ::iroha::Trait<" .. owner .. "> {")
+        local fields, bindings = {}, {}
 
         local function behavior(result, method, parameters)
             local signature, arguments = {}, {}
@@ -117,6 +230,9 @@ function main(model)
             end
             local args = "(" .. table.concat(signature, ", ") .. ") const"
             line("    " .. result .. " " .. method .. args .. ";")
+            fields[#fields + 1] = behavior_field(result, method, parameters)
+            bindings[#bindings + 1] = "            .template bind<&" .. owner .. "::" .. method ..
+                ", Group, &AlephBehaviors::" .. method .. ">()"
             definitions[#definitions + 1] = "inline auto " .. name .. "::" .. method .. args .. " -> " .. result ..
                 " {\n    " .. (result == "void" and "" or "return ") .. "this->call<&" ..
                 owner .. "::" .. method .. ">(" .. table.concat(arguments, ", ") .. ");\n}"
@@ -138,8 +254,72 @@ function main(model)
                 line("    ::iroha::Property<" .. binding .. "> " .. member.name .. "{*this};")
             end
         end
+        line()
+        line("    struct AlephBehaviors {")
+        for _, field in ipairs(fields) do line("        " .. field) end
+        line("    };")
+        line()
+        line("    template <auto Group>")
+        line("    static ::iroha::TraitImplementation aleph_implementation() {")
+        line("        return ::iroha::implement<" .. owner .. ">()" ..
+            (#bindings == 0 and ";" or "\n" .. table.concat(bindings, "\n") .. ";"))
+        line("    }")
         line("};")
         line()
+    end
+
+    for _, component in ipairs(components) do
+        local name = component.name
+        local occupied = {definition = true, [name] = true}
+        local implementations = {}
+        local function field_name(field, location)
+            cpp_identifier(field, location)
+            if occupied[field] then fail(location, "C++ Component member name collision for '" .. field .. "'") end
+            occupied[field] = true
+            return field
+        end
+        for _, method in ipairs(component.members) do field_name(method.name, method.location) end
+        line("struct " .. name .. " {")
+        for _, implementation in ipairs(component.implements) do
+            local trait = cpp_type(implementation.type)
+            if not implementation.type.absolute and local_traits[implementation.type.parts[1]] then
+                trait = "::" .. namespace .. "::" .. trait
+            end
+            local base = implementation.type.parts[#implementation.type.parts]
+            local group, suffix = base, 2
+            while occupied[group] do
+                group = base .. "_" .. suffix
+                suffix = suffix + 1
+            end
+            occupied[group] = true
+            line("    " .. trait .. "::AlephBehaviors " .. group .. ";")
+            implementations[#implementations + 1] = trait .. "::aleph_implementation<&" .. name .. "::" .. group .. ">()"
+        end
+        for _, method in ipairs(component.members) do
+            line("    " .. behavior_field(cpp_type(method.result), method.name, method.parameters))
+        end
+        line()
+        line("    static ::iroha::ComponentDefinition<" .. name .. "> definition(" .. name .. " behaviors,")
+        line("        ::iroha::Behavior<void(const ::iroha::Component&)> initializer = {});")
+        line("};")
+        line()
+        local shared, owned = {}, {}
+        for _, requirement in ipairs(component.requirements) do
+            local group = requirement.owned and owned or shared
+            group[#group + 1] = "::iroha::require_payload<" .. cpp_type(requirement.type, true) .. ">()"
+        end
+        definitions[#definitions + 1] = table.concat({
+            "inline auto " .. name .. "::definition(" .. name .. " behaviors,",
+            "    ::iroha::Behavior<void(const ::iroha::Component&)> initializer) -> ::iroha::ComponentDefinition<" .. name .. "> {",
+            "    return {",
+            "        .behaviors = ::std::move(behaviors),",
+            "        .shared = {" .. table.concat(shared, ", ") .. "},",
+            "        .owned = {" .. table.concat(owned, ", ") .. "},",
+            "        .initializer = ::std::move(initializer),",
+            "        .implements = {" .. table.concat(implementations, ", ") .. "},",
+            "    };",
+            "}"
+        }, "\n")
     end
     for _, definition in ipairs(definitions) do
         line(definition)
