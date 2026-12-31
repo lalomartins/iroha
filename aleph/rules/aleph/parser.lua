@@ -16,11 +16,30 @@ function main(tokens)
         raise("%s:%d:%d: expected %s, found %q", found.file, found.line, found.column, expected, found.text)
     end
 
-    local function qualified_name(allow_absolute)
-        local absolute = allow_absolute and accept("::") ~= nil
+    local function qualified_name()
         local parts = {expect("identifier")}
         while accept("::") do parts[#parts + 1] = expect("identifier") end
-        return {parts = parts, absolute = absolute}
+        return parts
+    end
+
+    local function reject_qualification(message)
+        local token = tokens[index]
+        if token.kind == "::" then
+            raise("%s:%d:%d: %s", token.file, token.line, token.column, message)
+        end
+    end
+
+    local function type_reference()
+        local root_relative = accept("::") ~= nil
+        local parts = qualified_name()
+        local arguments = {}
+        if accept("<") then
+            repeat
+                arguments[#arguments + 1] = type_reference()
+            until not accept(",")
+            expect(">")
+        end
+        return {parts = parts, root_relative = root_relative, arguments = arguments}
     end
 
     local function parameters()
@@ -29,7 +48,7 @@ function main(tokens)
         repeat
             local name = expect("identifier")
             expect(":")
-            result[#result + 1] = {name = name, type = qualified_name(true)}
+            result[#result + 1] = {name = name, type = type_reference()}
         until not accept(",")
         expect(")")
         return result
@@ -38,23 +57,30 @@ function main(tokens)
     local function member()
         local name = expect("identifier")
         if accept(":") then
-            local type_name = qualified_name(true)
+            local type_name = type_reference()
             return {kind = "property", name = name, type = type_name, readonly = accept("!") ~= nil}
         end
         expect("(")
         local params = parameters()
         local result
-        if accept(":") then result = qualified_name(true) end
+        if accept(":") then result = type_reference() end
         return {kind = "method", name = name, parameters = params, result = result}
     end
 
     expect("identifier", "module")
-    local module = qualified_name(false)
+    local module = qualified_name()
     accept(";")
+    local imports = {}
+    while accept("identifier", "import") do
+        imports[#imports + 1] = expect("identifier")
+        reject_qualification("imports must name a top-level module")
+        accept(";")
+    end
     local traits = {}
     while not accept("eof") do
         expect("identifier", "trait")
-        local name = qualified_name(false)
+        local name = expect("identifier")
+        reject_qualification("trait definitions must use an unqualified name")
         expect("{")
         local members = {}
         while not accept("}") do
@@ -65,5 +91,5 @@ function main(tokens)
         traits[#traits + 1] = {name = name, members = members}
         accept(";")
     end
-    return {module = module, traits = traits}
+    return {module = module, imports = imports, traits = traits}
 end

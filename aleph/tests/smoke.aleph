@@ -1,17 +1,30 @@
 module aleph::smoke
+import objects
+import iroha
+import objects
 
 // The handwritten Component supplies the implementations.
 trait Entry {
     name: Text!
-    content: ::iroha::Text!
+    content: iroha::Text!
     unlocked: Bool
     some_method(foo: Text, expected: String): Bool
     other_method()
 }
 
-/* Qualified declarations are relative to the module namespace. */
-trait journal::Counts {
+/* Trait declarations belong to the module namespace. */
+trait Counts {
     count: Int!
     score(base: Float, scale: Double): Double
-    copy_from(source: ::iroha::Entity): Long
+    copy_from(source: iroha::Entity): Long
+}
+
+trait Qualification {
+    imported: objects::Name!
+    sibling: ::objects::Name!
+    explicit_root: aleph::objects::Name!
+    inferred: shared::Name!
+    forced: ::shared::Name!
+    mixed: Pair<objects::Name, Pair<::objects::Name, iroha::Children>>!
+    qualify(value: ::objects::Name): objects::Name
 }

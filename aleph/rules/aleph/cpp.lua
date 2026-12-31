@@ -6,7 +6,8 @@ local builtin_types = {
     Float = "float",
     Double = "double",
     Text = "::iroha::Text",
-    Entity = "::iroha::Entity"
+    Entity = "::iroha::Entity",
+    Pair = "::std::pair"
 }
 
 local reserved = {}
@@ -38,11 +39,22 @@ end
 
 local function cpp_type(type_ref)
     if not type_ref then return "void" end
-    if not type_ref.absolute and #type_ref.parts == 1 then
-        local builtin = builtin_types[type_ref.parts[1]]
-        if builtin then return builtin end
+    local name = type_ref.parts[1]
+    local builtin = not type_ref.absolute and builtin_types[name]
+    local count = #type_ref.arguments
+    if builtin then
+        local arity = name == "Pair" and 2 or 0
+        if count ~= arity then
+            fail(type_ref.locations[1], "type '" .. name .. "' expects " .. arity .. " type arguments")
+        end
     end
-    return cpp_name(type_ref)
+    local result = builtin or cpp_name(type_ref)
+    if count == 0 then return result end
+    local arguments = {}
+    for _, argument in ipairs(type_ref.arguments) do
+        arguments[#arguments + 1] = cpp_type(argument)
+    end
+    return result .. "<" .. table.concat(arguments, ", ") .. ">"
 end
 
 local function validate_members(trait, owner)
@@ -74,7 +86,9 @@ function main(model)
     end
     line("export module " .. module .. ":types;")
     line()
-    line("import iroha;")
+    for _, imported in ipairs(model.imports) do
+        line("import " .. cpp_identifier(imported.text, imported) .. ";")
+    end
     line()
     if #model.traits == 0 then
         line("export namespace " .. namespace .. " {}")
@@ -83,24 +97,15 @@ function main(model)
 
     line("export namespace " .. namespace .. " {")
     for _, trait in ipairs(model.traits) do
-        cpp_name(trait.name)
-        local parts = trait.name.parts
-        local name = parts[#parts]
-        local scope = table.concat(parts, "::", 1, #parts - 1)
-        if scope ~= "" then line("namespace " .. scope .. " { struct " .. name .. "; }")
-        else line("struct " .. name .. ";") end
+        line("struct " .. cpp_identifier(trait.name, trait.location) .. ";")
     end
     line()
 
     local definitions = {}
     for _, trait in ipairs(model.traits) do
-        local parts = trait.name.parts
-        local name = parts[#parts]
-        local scope = table.concat(parts, "::", 1, #parts - 1)
-        local qualified = table.concat(parts, "::")
-        local owner = "::" .. namespace .. "::" .. qualified
+        local name = trait.name
+        local owner = "::" .. namespace .. "::" .. name
         validate_members(trait, name)
-        if scope ~= "" then line("namespace " .. scope .. " {") end
         line("struct " .. name .. " : ::iroha::Trait<" .. owner .. "> {")
 
         local function behavior(result, method, parameters)
@@ -112,7 +117,7 @@ function main(model)
             end
             local args = "(" .. table.concat(signature, ", ") .. ") const"
             line("    " .. result .. " " .. method .. args .. ";")
-            definitions[#definitions + 1] = "inline auto " .. qualified .. "::" .. method .. args .. " -> " .. result ..
+            definitions[#definitions + 1] = "inline auto " .. name .. "::" .. method .. args .. " -> " .. result ..
                 " {\n    " .. (result == "void" and "" or "return ") .. "this->call<&" ..
                 owner .. "::" .. method .. ">(" .. table.concat(arguments, ", ") .. ");\n}"
         end
@@ -134,7 +139,6 @@ function main(model)
             end
         end
         line("};")
-        if scope ~= "" then line("}") end
         line()
     end
     for _, definition in ipairs(definitions) do

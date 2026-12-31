@@ -1,12 +1,16 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <utility>
 
+import aleph;
 import iroha;
+import objects;
 import aleph.smoke;
 
 using aleph::smoke::Entry;
-using aleph::smoke::journal::Counts;
+using aleph::smoke::Counts;
+using aleph::smoke::Qualification;
 using namespace iroha;
 
 struct EntryData {
@@ -28,6 +32,15 @@ struct EntryComponent {
 
 static_assert(!std::is_assignable_v<decltype(Entry::content)&, Text>);
 static_assert(std::is_assignable_v<decltype(Entry::unlocked)&, bool>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().imported.get()), objects::Name>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().sibling.get()), aleph::objects::Name>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().explicit_root.get()), aleph::objects::Name>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().inferred.get()), aleph::shared::Name>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().forced.get()), aleph::shared::Name>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().mixed.get()),
+    std::pair<objects::Name, std::pair<aleph::objects::Name, iroha::Children>>>);
+static_assert(std::is_same_v<decltype(&Qualification::qualify),
+    objects::Name (Qualification::*)(aleph::objects::Name) const>);
 
 int main() {
     define(ComponentDefinition<EntryComponent>{

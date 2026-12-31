@@ -40,7 +40,7 @@ function main(source, file)
             tokens[#tokens + 1] = token(pair, pair)
             advance()
             advance()
-        elseif char:match("[{}():!,;]") then
+        elseif char:match("[{}():!,;<>]") then
             tokens[#tokens + 1] = token(char, char)
             advance()
         else
