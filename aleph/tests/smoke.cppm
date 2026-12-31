@@ -21,7 +21,7 @@ void implement_module() {
         || !find_component_definition<parlay::InteractionSession>()) {
         throw std::logic_error("journal dependencies were not initialized before its Behaviors");
     }
-    implement<EntryComp>({
+    implement<Entry::Component>({
         .Entry = {
             .behaviors = {
                 .replace_path = [](const Component& self, std::span<const std::string> values) {

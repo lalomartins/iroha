@@ -7,7 +7,7 @@ For `Text`, MF2 catalogs, or locale configuration, start with `docs/LOCALIZATION
 | Need | File | Search anchors |
 |---|---|---|
 | CAT API and behavior examples | `docs/CAT.md`, `iroha/demo/helloworld.cpp` | `ComponentDefinition`, Trait properties, Events, `observe`, World and clock examples |
-| Aleph app contracts, C++ implementations and startup | `docs/ALEPH.md`, `aleph/tests/smoke.aleph`, `aleph/tests/smoke.cppm`, `aleph/tests/objects.aleph`, `aleph/tests/main.cpp` | `EntryComp`, `implement_module`, `implement<EntryComp>`, `app.generated`, `init_iroha` |
+| Aleph app contracts, C++ implementations and startup | `docs/ALEPH.md`, `aleph/tests/smoke.aleph`, `aleph/tests/smoke.cppm`, `aleph/tests/objects.aleph`, `aleph/tests/main.cpp` | `Entry::Component`, `implement_module`, `implement<Entry::Component>`, `app.generated`, `init_iroha` |
 | Aleph Xmake and SDK wiring | `docs/TOOLCHAIN.md`, `aleph/tests/xmake.lua`, `aleph/tests/sdk/xmake.lua`, `aleph/rules/aleph/xmake.lua` | `aleph`, `aleph.app`, generated sources, module scanning |
 | App-level Trait and Property usage | `src/items.cppm` in the Isekai checkout, with callers in `src/console.cppm` and `src/ui.cpp` | `Item`, `ItemComp`, `trait<items::Item>` |
 | Entity, component, payload, events, factories, world, clock, registry, history | `iroha/src/core.cppm` | `class Entity`, `class Component`, `component_behaviors`, `StateEvent`, `after_events`, `struct Factory`, `WorldClock`, `HistoryState` |

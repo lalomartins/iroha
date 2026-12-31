@@ -15,7 +15,7 @@ payload EntryContent {
     unlocked = false
 }
 
-component EntryComp {
+component Entry {
     implement Entry
     own EntryContent
     reveal()
@@ -33,7 +33,7 @@ import iroha;
 
 namespace game::journal {
 void implement_module() {
-    iroha::implement<EntryComp>({
+    iroha::implement<Entry::Component>({
         .Entry = {
             .get = {
                 .content = [](const iroha::Component& self) {
@@ -59,7 +59,9 @@ void implement_module() {
 }
 ```
 
-Within a Trait group, put method bodies in `.behaviors`, getters in `.get`, and setters in `.set`. Use declaration order for C++ designated initializers within each group. Trait group names use the final segment of the Trait name, with numeric suffixes such as `_2` for collisions. Use the top-level `.initializer` for per-instance setup after Payload construction. Callers use ordinary Iroha APIs such as `entity.add<EntryComp>()` and `entity.trait<Entry>()`.
+Within a Trait group, put method bodies in `.behaviors`, getters in `.get`, and setters in `.set`. Use declaration order for C++ designated initializers within each group. Trait group names use the final segment of the Trait name, with numeric suffixes such as `_2` for collisions. Use the top-level `.initializer` for per-instance setup after Payload construction.
+
+A same-name pair is optional. In this example, use `entity.trait<Entry>()` for the Trait and `entity.add<Entry::Component>()` for the Component. A differently named Component such as `EntryComp` generates a top-level C++ type. Aleph Properties and Behavior signatures can refer to Traits. Component types are reserved for implementation and construction.
 
 ## Xmake and startup
 

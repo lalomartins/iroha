@@ -87,15 +87,42 @@ function main(syntax)
     for _, declaration in ipairs(syntax.declarations) do
         local name = identifier(declaration.name)
         local qualified = namespace .. "::" .. name
-        if declarations[qualified] then fail(declaration.name, "duplicate declaration '" .. name .. "'") end
-        declarations[qualified] = declaration.kind
+        local kinds = declarations[qualified]
+        if kinds and (kinds[declaration.kind] or kinds.payload or declaration.kind == "payload") then
+            fail(declaration.name, "duplicate declaration '" .. name .. "'")
+        end
+        kinds = kinds or {}
+        kinds[declaration.kind] = true
+        declarations[qualified] = kinds
     end
     local function resolve(syntax_type)
         return resolve_type(syntax_type, root, imported)
     end
+    local function validate_signature(type_ref)
+        if type_ref.kind == "array" then
+            validate_signature(type_ref.element)
+            return
+        end
+        local name = table.concat(type_ref.parts, "::")
+        if not type_ref.absolute then name = namespace .. "::" .. name end
+        local kinds = declarations[name]
+        local owner = declarations[name:match("^(.*)::Component$") or ""]
+        if name == "iroha::Component" or (kinds and kinds.component and not kinds.trait)
+            or (owner and owner.trait and owner.component) then
+            fail(type_ref.locations[#type_ref.locations], "Component types cannot appear in Aleph signatures")
+        end
+        for _, argument in ipairs(type_ref.arguments) do validate_signature(argument) end
+    end
+    local function signature_type(syntax_type)
+        local type_ref = resolve(syntax_type)
+        validate_signature(type_ref)
+        return type_ref
+    end
     for _, declaration in ipairs(syntax.declarations) do
+        local kinds = declarations[namespace .. "::" .. declaration.name.text]
         local entry = {
             kind = declaration.kind, name = declaration.name.text, location = declaration.name,
+            paired = kinds.trait and kinds.component or false,
             members = {}, implements = {}, requirements = {}
         }
         local members, implementations = {}, {}
@@ -107,14 +134,14 @@ function main(syntax)
                 local known = declarations[key]
                 local location = member.type.location or member.type.parts[1]
                 if member.kind == "implement" then
-                    if type_ref.kind ~= "named" or (known and known ~= "trait") then
+                    if type_ref.kind ~= "named" or (known and not known.trait) then
                         fail(location, "implement requires a Trait type")
                     end
                     if implementations[key] then fail(location, "duplicate Trait implementation '" .. key .. "'") end
                     implementations[key] = true
                     entry.implements[#entry.implements + 1] = {type = type_ref, location = location}
                 else
-                    if known and known ~= "payload" then fail(location, "require and own expect a Payload type") end
+                    if known and not known.payload then fail(location, "require and own expect a Payload type") end
                     local same_storage = requirements[member.kind]
                     if same_storage[key] then fail(location, "duplicate Payload requirement '" .. key .. "'") end
                     same_storage[key] = true
@@ -126,7 +153,7 @@ function main(syntax)
                 declare(members, member.name, "member")
                 local contract = {kind = member.kind, name = identifier(member.name), location = member.name}
                 if member.kind == "property" then
-                    contract.type = resolve(member.type)
+                    contract.type = signature_type(member.type)
                     contract.readonly = member.readonly
                 elseif member.kind == "field" then
                     contract.default = default_value(member.default)
@@ -139,13 +166,13 @@ function main(syntax)
                         }
                     end
                 else
-                    contract.result = member.result and resolve(member.result)
+                    contract.result = member.result and signature_type(member.result)
                     contract.parameters = {}
                     local parameters = {}
                     for _, parameter in ipairs(member.parameters) do
                         declare(parameters, parameter.name, "parameter")
                         contract.parameters[#contract.parameters + 1] = {
-                            name = identifier(parameter.name), type = resolve(parameter.type), location = parameter.name
+                            name = identifier(parameter.name), type = signature_type(parameter.type), location = parameter.name
                         }
                     end
                 end

@@ -59,7 +59,7 @@ payload Cache {
     valid = false
 }
 
-component EntryComp {
+component Entry {
     implement Entry
     require objects::Name
     require transient Cache
@@ -72,11 +72,13 @@ Payload fields accept string, Bool, integer, and real defaults. A field with a t
 
 Use `require` for shared Payloads and `own` for Component-owned Payloads. Requirements are persistent by default, and `persistent` spells out that default. `transient` is recorded in the compiler's semantic model. All three forms use ordinary CAT Payload storage today.
 
+An Aleph Trait and Component in the same module can share a name. `Entry` denotes the Trait in `implement Entry` and in type signatures. In C++, the same-name Component is `Entry::Component`. Use `entity.trait<Entry>()` for the public contract and `entity.add<Entry::Component>()` when constructing the entity. Components with distinct names still generate top-level C++ types. Component types cannot appear in Aleph Properties or Behavior parameters and returns, including inside arrays or type arguments.
+
 A Component can implement multiple Traits, including generated Traits from imported modules. Call `iroha::implement<ComponentType>({...})` in the primary module's `implement_module()` hook. Each Trait has a group named after its unqualified name, with `behaviors`, `get`, and `set` groups where applicable. If a group name is already used, the generator appends `_2`, `_3`, and so on. The Component's own Behaviors go in the top-level `behaviors` group, alongside the optional `initializer`.
 
 ```cpp
 void implement_module() {
-    iroha::implement<EntryComp>({
+    iroha::implement<Entry::Component>({
         .Entry = {
             .behaviors = {
                 .some_method = [](const iroha::Component&, const iroha::Text& foo) {

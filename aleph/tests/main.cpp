@@ -15,7 +15,6 @@ import aleph.smoke;
 using aleph::smoke::Entry;
 using aleph::smoke::Counts;
 using aleph::smoke::Cache;
-using aleph::smoke::EntryComp;
 using aleph::smoke::EntryContent;
 using aleph::smoke::Qualification;
 using namespace iroha;
@@ -36,7 +35,7 @@ static_assert(std::is_same_v<decltype(&Qualification::qualify),
     objects::Name (Qualification::*)(aleph::objects::Name) const>);
 
 int main() {
-    if (find_component_definition<EntryComp>() || is_payload_registered<EntryContent>()) return 1;
+    if (find_component_definition<Entry::Component>() || is_payload_registered<EntryContent>()) return 1;
     init_iroha();
     init_iroha();
 
@@ -45,7 +44,7 @@ int main() {
     catalog.destroy();
 
     const auto entity = Entity::create();
-    const auto& component = entity.add<EntryComp>();
+    const auto& component = entity.add<Entry::Component>();
     const auto entry = entity.trait<Entry>();
     const auto counts = entity.trait<Counts>();
     const auto tagged = entity.trait<objects::Tagged>();
@@ -61,9 +60,9 @@ int main() {
     const bool passed = aleph::smoke::partition_loaded() && entry->unlocked
         && entry->some_method(TextLiteral{"hello"}, "hello") && counts->count == 1
         && counts->score(2.f, 3.) == 6. && counts->copy_from(entity) == entity.value()
-        && tagged->tag.get() == "Journal" && component.call<&EntryComp::additional_method>() == 1.25f
+        && tagged->tag.get() == "Journal" && component.call<&Entry::Component::additional_method>() == 1.25f
         && view.size() == 2 && view[1] == "entry";
-    entity.remove<EntryComp>();
+    entity.remove<Entry::Component>();
     const bool lifetimes = !entry->is_alive() && entity.get<objects::Name>() && entity.get<Cache>();
     entity.destroy();
     return passed && lifetimes ? 0 : 1;

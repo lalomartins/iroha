@@ -15,6 +15,7 @@ For new app types on an Aleph-enabled target, declare Traits, Payloads, and Comp
 
 - Start with `module app::domain`. A Trait Property uses `name: Text!` for read-only or `enabled: Bool` for read/write. A Component uses `implement TraitName`, `require SharedPayload`, and `own OwnedPayload`. The primary C++ module re-exports its generated partition with `export import :types;`.
 - In the module namespace, define `void implement_module()` and call `iroha::implement<MyComp>({...})`. Each implemented Trait has a named group with `.behaviors`, `.get`, and `.set` as applicable. Component-specific Behaviors and the optional `.initializer` go at the top level. Payload requirements and Trait bindings come from Aleph.
+- A Trait and Component can share a name in one module. For `trait Entry` and `component Entry`, C++ uses `Entry` for Trait lookup and `Entry::Component` for Component implementation and construction. Aleph signatures can name the Trait.
 - Add `aleph` to targets with `.aleph` sources and `aleph.app` with `{namespace = "app"}` to the executable. Import `app.generated` and call `init_iroha()` at startup. Top-level Aleph imports determine dependency order. Generated startup runs each group once and registers its Payloads before calling its implementation hooks.
 
 ## Iroha — `import iroha;`

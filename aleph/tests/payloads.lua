@@ -43,6 +43,24 @@ component Provider {
     assert(output:find("::std::span<const ::std::string> get_path()", 1, true))
     assert(output:find(".owned = {::iroha::require_payload<Content>()}", 1, true))
 
+    local paired = analyze([[
+module example
+component Entry { implement example::Entry }
+trait Entry { next(): Entry }
+]])
+    assert(paired.declarations[1].paired and paired.declarations[2].paired)
+    local paired_output = cpp(paired)
+    assert(paired_output:find("struct Component;", 1, true))
+    assert(paired_output:find("struct Entry::Component {", 1, true))
+    assert(paired_output:find("ComponentDefinition<::example::Entry::Component>", 1, true))
+    local imported = cpp(analyze([[
+module example
+import objects
+trait Entry { get(): objects::Catalog }
+]]))
+    assert(imported:find("typename T::aleph_component_contract", 1, true))
+    assert(imported:find("operator()<::objects::Catalog>()", 1, true))
+
     local function rejects(source, diagnostic)
         local ok, message = pcall(function () return cpp(analyze("module example\n" .. source)) end)
         assert(not ok and tostring(message):find(diagnostic, 1, true), tostring(message))
@@ -53,5 +71,15 @@ component Provider {
     rejects("payload P { value: P }", "cyclic by-value Payload reference")
     rejects("payload P {} component C { implement P }", "implement requires a Trait type")
     rejects("component C { own T own transient T }", "duplicate Payload requirement")
+    rejects("trait Entry {} trait Entry {}", "duplicate declaration 'Entry'")
+    rejects("component Entry {} component Entry {}", "duplicate declaration 'Entry'")
+    rejects("component Entry {} payload Entry {}", "duplicate declaration 'Entry'")
+    rejects("payload Entry {} trait Entry {}", "duplicate declaration 'Entry'")
+    rejects("component C {} trait T { value: C! }", "payloads.aleph:2:33: Component types cannot appear")
+    rejects("component C {} trait T { put(value: Map<String, example::C[]>) }", "Component types cannot appear")
+    rejects("component C {} component D { get(): C }", "Component types cannot appear")
+    rejects("trait Entry {} component Entry {} trait Other { get(): Entry::Component }",
+        "Component types cannot appear")
+    rejects("trait Entry { Component: Bool } component Entry {}", "C++ Trait member name collision for 'Component'")
     print("Aleph declaration tests passed")
 end

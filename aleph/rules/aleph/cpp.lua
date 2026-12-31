@@ -38,10 +38,10 @@ local function cpp_name(name)
     return (name.absolute and "::" or "") .. table.concat(name.parts, "::")
 end
 
-local function cpp_type(type_ref, payload)
+local function cpp_type(type_ref, payload, local_types)
     if not type_ref then return "void" end
     if type_ref.kind == "array" then
-        local element = cpp_type(type_ref.element, payload)
+        local element = cpp_type(type_ref.element, payload, local_types)
         return payload and "::std::vector<" .. element .. ">" or "::std::span<const " .. element .. ">"
     end
     local name = type_ref.parts[1]
@@ -53,11 +53,11 @@ local function cpp_type(type_ref, payload)
             fail(type_ref.locations[1], "type '" .. name .. "' expects " .. arity .. " type arguments")
         end
     end
-    local result = builtin or cpp_name(type_ref)
+    local result = builtin or (not type_ref.absolute and local_types and local_types[name]) or cpp_name(type_ref)
     if count == 0 then return result end
     local arguments = {}
     for _, argument in ipairs(type_ref.arguments) do
-        arguments[#arguments + 1] = cpp_type(argument, payload)
+        arguments[#arguments + 1] = cpp_type(argument, payload, local_types)
     end
     return result .. "<" .. table.concat(arguments, ", ") .. ">"
 end
@@ -68,6 +68,7 @@ local function validate_members(trait, owner)
         aleph_implementation = true, aleph_unpack = true,
         [owner] = true
     }
+    if trait.paired then taken.Component = true end
     local function reserve(name, location)
         cpp_identifier(name, location)
         if taken[name] then fail(location, "C++ Trait member name collision for '" .. name .. "'") end
@@ -132,9 +133,11 @@ local function cpp_default(field)
     return "{" .. number .. "}"
 end
 
-local function behavior_field(result, name, parameters)
+local function behavior_field(result, name, parameters, local_types)
     local signature = {"const ::iroha::Component&"}
-    for _, parameter in ipairs(parameters) do signature[#signature + 1] = cpp_type(parameter.type) end
+    for _, parameter in ipairs(parameters) do
+        signature[#signature + 1] = cpp_type(parameter.type, false, local_types)
+    end
     return "::iroha::Behavior<" .. result .. "(" .. table.concat(signature, ", ") .. ")> " .. name .. ";"
 end
 
@@ -193,13 +196,19 @@ function main(model)
     end
 
     line("export namespace " .. namespace .. " {")
-    local payloads, traits, components, local_traits = {}, {}, {}, {}
+    local payloads, traits, components, local_traits, local_types = {}, {}, {}, {}, {}
     local sections = {payload = payloads, trait = traits, component = components}
     for _, declaration in ipairs(model.declarations) do
-        line("struct " .. cpp_identifier(declaration.name, declaration.location) .. ";")
+        cpp_identifier(declaration.name, declaration.location)
+        if not (declaration.paired and declaration.kind == "component") then
+            line("struct " .. declaration.name .. ";")
+        end
         local section = sections[declaration.kind]
         section[#section + 1] = declaration
         if declaration.kind == "trait" then local_traits[declaration.name] = true end
+        if declaration.kind ~= "component" then
+            local_types[declaration.name] = "::" .. namespace .. "::" .. declaration.name
+        end
     end
     line()
 
@@ -220,6 +229,10 @@ function main(model)
         local owner = "::" .. namespace .. "::" .. name
         validate_members(trait, name)
         line("struct " .. name .. " : ::iroha::Trait<" .. owner .. "> {")
+        if trait.paired then
+            if name == "Component" then fail(trait.location, "paired Trait cannot be named 'Component' in C++") end
+            line("    struct Component;")
+        end
         local fields, bindings = {}, {}
         local groups = {behaviors = {}, get = {}, set = {}}
         local assignments = {}
@@ -293,8 +306,13 @@ function main(model)
     end
 
     for _, component in ipairs(components) do
-        local name = component.name
-        local occupied = {Implementation = true, aleph_install = true, [name] = true}
+        local name = component.paired and component.name .. "::Component" or component.name
+        local class_name = component.paired and "Component" or component.name
+        local owner = "::" .. namespace .. "::" .. name
+        local scope_types = component.paired and local_types or nil
+        local occupied = {
+            Implementation = true, aleph_install = true, aleph_component_contract = true, [class_name] = true
+        }
         local implementation_names = {behaviors = true, initializer = true}
         local implementations = {}
         local groups, assignments = {}, {}
@@ -306,6 +324,7 @@ function main(model)
         end
         for _, method in ipairs(component.members) do field_name(method.name, method.location) end
         line("struct " .. name .. " {")
+        line("    using aleph_component_contract = void;")
         for _, implementation in ipairs(component.implements) do
             local trait = cpp_type(implementation.type)
             if not implementation.type.absolute and local_traits[implementation.type.parts[1]] then
@@ -322,11 +341,12 @@ function main(model)
             groups[#groups + 1] = "        " .. trait .. "::AlephImplementation " .. group .. ";"
             assignments[#assignments + 1] = "            ." .. group .. " = " .. trait ..
                 "::aleph_unpack(::std::move(input." .. group .. ")),"
-            implementations[#implementations + 1] = trait .. "::aleph_implementation<&" .. name .. "::" .. group .. ">()"
+            implementations[#implementations + 1] = trait .. "::aleph_implementation<&" .. owner .. "::" .. group .. ">()"
         end
         local extra = {}
         for _, method in ipairs(component.members) do
-            local field = behavior_field(cpp_type(method.result), method.name, method.parameters)
+            local field = behavior_field(cpp_type(method.result, false, scope_types), method.name, method.parameters,
+                scope_types)
             line("    " .. field)
             extra[#extra + 1] = "            " .. field
             assignments[#assignments + 1] = "            ." .. method.name ..
@@ -349,11 +369,11 @@ function main(model)
         local shared, owned = {}, {}
         for _, requirement in ipairs(component.requirements) do
             local group = requirement.owned and owned or shared
-            group[#group + 1] = "::iroha::require_payload<" .. cpp_type(requirement.type, true) .. ">()"
+            group[#group + 1] = "::iroha::require_payload<" .. cpp_type(requirement.type, true, scope_types) .. ">()"
         end
         definitions[#definitions + 1] = table.concat({
             "inline void " .. name .. "::aleph_install(Implementation input) {",
-            "    ::iroha::define(::iroha::ComponentDefinition<" .. name .. ">{",
+            "    ::iroha::define(::iroha::ComponentDefinition<" .. owner .. ">{",
             "        .behaviors = {\n" .. table.concat(assignments, "\n") .. "\n        },",
             "        .shared = {" .. table.concat(shared, ", ") .. "},",
             "        .owned = {" .. table.concat(owned, ", ") .. "},",
@@ -367,6 +387,35 @@ function main(model)
         line(definition)
         line()
     end
+
+    -- Imported declarations resolve in C++; check their Component marker after types are complete.
+    local checked = {}
+    local function check_signature(type_ref)
+        if not type_ref then return end
+        if type_ref.kind == "array" then
+            check_signature(type_ref.element)
+            return
+        end
+        for _, argument in ipairs(type_ref.arguments) do check_signature(argument) end
+        if not type_ref.absolute and builtin_types[type_ref.parts[1]] then return end
+        local name = cpp_type(type_ref)
+        if checked[name] then return end
+        checked[name] = true
+        local location = type_ref.locations[#type_ref.locations]
+        local diagnostic = string.format("%s:%d:%d: Component types cannot appear in Aleph signatures",
+            location.file, location.line, location.column)
+        line("static_assert(![]<typename T> { return requires { typename T::aleph_component_contract; }; }")
+        line("    .template operator()<" .. name .. ">(), " .. string_literal(diagnostic) .. ");")
+    end
+    for _, declarations in ipairs({traits, components}) do
+        for _, declaration in ipairs(declarations) do
+            for _, member in ipairs(declaration.members) do
+                check_signature(member.type or member.result)
+                for _, parameter in ipairs(member.parameters or {}) do check_signature(parameter.type) end
+            end
+        end
+    end
+
     -- Payload registration precedes installation of working Component definitions.
     line("inline void aleph_register_types() {")
     for _, payload in ipairs(payloads) do

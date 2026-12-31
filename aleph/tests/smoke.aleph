@@ -51,7 +51,7 @@ payload Cache {
     enabled: Bool = true
 }
 
-component EntryComp {
+component Entry {
     implement Entry
     implement Counts
     implement objects::Tagged
