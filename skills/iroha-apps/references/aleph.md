@@ -26,6 +26,8 @@ Methods take named parameters (`find(name: String): Entity`). Omit the return ty
 
 Definitions use unqualified names in the current namespace. Use top-level imports such as `import parlay` for cross-module references and application initialization dependencies. Iroha and the current root are implicit. In `game::journal`, `objects::Name` refers to `game::objects::Name` unless `objects` is imported as a top-level module. Aleph's leading `::objects::Name` forces lookup under `game`.
 
+Use `world trait Journal { … }` for a contract provided by a World. The generated type derives from `iroha::WorldTrait<Journal>`. Implement and bind it like any other Trait. Install its provider on the World so callers can use `entity.trait<Journal>()` or `self.trait<Journal>()` from World members.
+
 ```cpp
 export module game.journal;
 export import :types;

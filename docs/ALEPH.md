@@ -16,6 +16,8 @@ trait Entry {
 
 A trailing `!` declares a read-only Property. Other Properties have getters and setters. Method parameters have names and types, and a method without a return annotation returns `void`. Declarations accept whitespace, optional semicolons, and `//` or `/* … */` comments. A Trait definition uses an unqualified name and belongs to the current module's namespace.
 
+Use `world trait Journal { … }` for a World-scoped contract. The generated C++ type derives from `iroha::WorldTrait<Journal>`. Install its provider on the World. `entity.trait<Journal>()` and `self.trait<Journal>()` resolve that provider from a member Entity or directly from the World itself. See [World Traits](CAT.md#world-traits) for lookup and lifetime rules.
+
 ## Imports and type names
 
 `import clockwork` makes `clockwork` a top-level name and emits `import clockwork;` in the C++ partition. The C++ build resolves the imported module. Aleph implicitly imports `iroha` and the current module's top-level module, deduplicates explicit imports, and skips a C++ import of the partition's own primary module.

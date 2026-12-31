@@ -122,6 +122,7 @@ function main(syntax)
         local kinds = declarations[namespace .. "::" .. declaration.name.text]
         local entry = {
             kind = declaration.kind, name = declaration.name.text, location = declaration.name,
+            world_scoped = declaration.world_scoped,
             paired = kinds.trait and kinds.component or false,
             members = {}, implements = {}, requirements = {}
         }

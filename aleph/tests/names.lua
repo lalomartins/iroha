@@ -38,11 +38,16 @@ trait Entry {
     assert(not standalone:find("import example;", 1, true))
     assert(standalone:find("::iroha::Children get_value()", 1, true))
 
+    local scoped = compile("module example\nworld trait Journal { world: Entity! }")
+    assert(scoped:find("::iroha::WorldTrait<::example::Journal>", 1, true))
+    assert(scoped:find("::iroha::Entity get_world()", 1, true))
+
     local function rejects(source, diagnostic)
         local ok, message = pcall(compile, source)
         assert(not ok and tostring(message):find(diagnostic, 1, true), tostring(message))
     end
     rejects("module example\ntrait notes::Entry {}", "names.aleph:2:12: trait definitions must use an unqualified name")
     rejects("module example\nimport clockwork::ui", "names.aleph:2:17: imports must name a top-level module")
+    rejects("module example\nworld payload Journal {}", "names.aleph:2:7: expected trait")
     print("Aleph name resolution tests passed")
 end

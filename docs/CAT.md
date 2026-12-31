@@ -382,7 +382,13 @@ Entity actor = Entity::create(world);
 
 The helpers manage the shared WorldRef Payload internally. Setting a World does not validate or take ownership of its target, and setting it to `Entity::None` clears the association. Looking up a missing, stale or non-World reference returns `Entity::None`. An operation such as `timer()` that requires a valid clock will reject that null Entity. Destroying a World does not destroy unrelated entities that refer to it.
 
-`World::create()` uses the static `World::factory` to create an Entity that provides the `World`, `WorldClock`, and `EntityRegistry` Traits. Use `entity.trait<World>()` to check whether an Entity is a World. The optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity installs missing providers and configures its clock.
+`World::create()` uses the static `World::factory` to create an Entity that provides the `World`, `WorldClock`, and `EntityRegistry` Traits. The optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity installs missing providers and configures its clock.
+
+### World Traits
+
+Declare a World Trait with `world trait Journal { … }` in Aleph or derive from `iroha::WorldTrait<Journal>` in C++. Install its Component on each World that provides it. Both `entity.trait<Journal>()` and `self.trait<Journal>()` look up the provider on the associated World and skip providers on ordinary Entities. When the receiver is a World, lookup stays on that World, including in a hierarchy of Worlds. A missing World or provider returns an empty optional.
+
+`World` and `WorldClock` are World Traits. `entity.trait<World>()->entity()` gives the resolved World handle when lookup succeeds. Compare it to the original Entity to check whether that Entity is itself a World. A cached Trait remains bound to its original provider when the Entity changes Worlds. Look it up again to use the new World.
 
 ## Named entities
 
@@ -416,7 +422,7 @@ auto current = history.current.get();
 
 ## WorldClock
 
-`WorldClock` tracks elapsed world time and schedules recurring and one-shot work. Look it up on a World or use `WorldClock::attach(entity)` for a standalone clock. A new clock starts at zero with a time scale of 1. The application advances the clock by elapsed wall time on the thread that owns the world.
+`WorldClock` tracks elapsed world time and schedules recurring and one-shot work. Look it up on a World or an Entity associated with that World. A new clock starts at zero with a time scale of 1. The application advances the clock by elapsed wall time on the thread that owns the world.
 
 The `WorldClock` Trait exposes read-only `elapsed` and `timestamp` Properties, writable `time_scale`, `paused`, and `epoch` Properties, and scheduling Behaviors.
 
@@ -494,7 +500,7 @@ An advance processes every crossed deadline in chronological order, including mi
 
 An alarm in the past is rejected. A deadline equal to now can run during the current advance or the next positive advance. A scale change during an advance applies to the next wall-time advance; pausing or setting the scale to zero stops the current advance at its last delivered time.
 
-`WorldClock::detach(entity)` removes the built-in clock, discards pending alarms and tickers, and unregisters their convenience listeners. Attaching a new clock starts it at zero. Previously acquired Traits stay expired after reattachment.
+`WorldClock::detach(world)` removes the built-in clock, discards pending alarms and tickers, and unregisters their convenience listeners. `WorldClock::attach(world)` restores a missing clock on a World. Previously acquired Traits stay expired after reattachment.
 
 ## Constructing more complex payloads
 

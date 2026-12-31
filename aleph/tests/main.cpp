@@ -19,6 +19,7 @@ using aleph::smoke::EntryContent;
 using aleph::smoke::Qualification;
 using namespace iroha;
 
+static_assert(std::is_base_of_v<WorldTrait<Counts>, Counts>);
 static_assert(!std::is_assignable_v<decltype(Entry::content)&, Text>);
 static_assert(std::is_assignable_v<decltype(Entry::unlocked)&, bool>);
 static_assert(std::is_same_v<decltype(EntryContent::tree_path), std::vector<std::string>>);
@@ -45,15 +46,22 @@ int main() {
 
     const auto entity = Entity::create();
     const auto& component = entity.add<Entry::Component>();
+    if (entity.trait<Counts>() || component.trait<Counts>()) return 1;
+    const auto world = World::create();
+    world.add<Entry::Component>();
+    entity.set_world(world);
     const auto entry = entity.trait<Entry>();
-    const auto counts = entity.trait<Counts>();
+    const auto counts = component.trait<Counts>();
     const auto tagged = entity.trait<objects::Tagged>();
-    if (!entry || !counts || !tagged || entry->unlocked || entry->name.get().source() != "Journal"
+    if (!entry || !counts || counts->entity() != world || !tagged
+        || entry->unlocked || entry->name.get().source() != "Journal"
         || entry->content.get().source() != "An entry" || !entity.get<Cache>()->enabled
         || entity.get<EntryContent>() || component.get<EntryContent>()->revision != 5
         || component.get<EntryContent>()->counts.at("initial") != 1) return 1;
     entry->unlocked = true;
     entry->other_method();
+    if (counts->count != 0) return 1;
+    world.trait<Entry>()->other_method();
     const std::vector<std::string> path{"journal", "entry"};
     entry->replace_path(path);
     const auto view = entry->tree_path.get();
@@ -65,5 +73,6 @@ int main() {
     entity.remove<Entry::Component>();
     const bool lifetimes = !entry->is_alive() && entity.get<objects::Name>() && entity.get<Cache>();
     entity.destroy();
+    world.destroy();
     return passed && lifetimes ? 0 : 1;
 }

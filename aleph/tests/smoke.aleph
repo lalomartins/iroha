@@ -17,7 +17,7 @@ trait Entry {
 }
 
 /* Trait declarations belong to the module namespace. */
-trait Counts {
+world trait Counts {
     count: Int!
     score(base: Float, scale: Double): Double
     copy_from(source: iroha::Entity): Long

@@ -120,7 +120,8 @@ function main(tokens)
     local declarations = {}
     local members_for = {trait = trait_member, payload = payload_field, component = component_member}
     while not accept("eof") do
-        local kind = expect("identifier")
+        local world_scoped = accept("identifier", "world") ~= nil
+        local kind = world_scoped and expect("identifier", "trait") or expect("identifier")
         local parse_member = members_for[kind.text]
         if not parse_member then
             raise("%s:%d:%d: expected trait, payload, or component", kind.file, kind.line, kind.column)
@@ -134,7 +135,9 @@ function main(tokens)
             members[#members + 1] = parse_member(expect("identifier"))
             accept(";")
         end
-        declarations[#declarations + 1] = {kind = kind.text, name = name, members = members}
+        declarations[#declarations + 1] = {
+            kind = kind.text, name = name, members = members, world_scoped = world_scoped
+        }
         accept(";")
     end
     return {module = module, imports = imports, declarations = declarations}

@@ -228,7 +228,8 @@ function main(model)
         local name = trait.name
         local owner = "::" .. namespace .. "::" .. name
         validate_members(trait, name)
-        line("struct " .. name .. " : ::iroha::Trait<" .. owner .. "> {")
+        local base = trait.world_scoped and "WorldTrait" or "Trait"
+        line("struct " .. name .. " : ::iroha::" .. base .. "<" .. owner .. "> {")
         if trait.paired then
             if name == "Component" then fail(trait.location, "paired Trait cannot be named 'Component' in C++") end
             line("    struct Component;")

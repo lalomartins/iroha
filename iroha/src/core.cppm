@@ -147,6 +147,9 @@ public:
     std::optional<ComponentId> id() const { return id_; }
 
     template <typename T>
+    [[nodiscard]] std::optional<T> trait() const { return entity_.trait<T>(); }
+
+    template <typename T>
     T* get() const;
 
     template <typename T>
@@ -193,6 +196,7 @@ struct TraitProvider {
 };
 
 std::optional<TraitProvider> find_trait(Entity entity, std::type_index trait);
+Entity world_trait_entity(Entity entity);
 const Component* find_component(Entity entity, std::type_index type);
 const void* find_trait_method(std::type_index component, std::type_index trait, std::type_index method);
 
@@ -361,19 +365,25 @@ void initialize_module() {
 }
 
 template <typename T>
+struct WorldTrait : Trait<T> {};
+
+template <typename T>
 std::optional<T> Entity::trait() const {
     static_assert(std::derived_from<T, Trait<T>>);
-    auto provider = detail::find_trait(*this, typeid(T));
+    constexpr bool world_scoped = std::derived_from<T, WorldTrait<T>>;
+    using Base = std::conditional_t<world_scoped, WorldTrait<T>, Trait<T>>;
+    const auto provider_entity = world_scoped ? detail::world_trait_entity(*this) : *this;
+    auto provider = detail::find_trait(provider_entity, typeid(T));
     if (!provider) return std::nullopt;
-    Trait<T> binding;
-    binding.entity_ = *this;
+    Base binding;
+    binding.entity_ = provider_entity;
     binding.provider_ = std::move(provider);
     // Aggregate members initialize from the already-bound base.
     if constexpr (std::is_aggregate_v<T> && requires { T{std::move(binding)}; }) {
         return T{std::move(binding)};
     } else {
         T result{};
-        static_cast<Trait<T>&>(result) = std::move(binding);
+        static_cast<Base&>(result) = std::move(binding);
         return result;
     }
 }
@@ -564,12 +574,12 @@ struct WorldInit {
 template <typename... Args>
 struct Factory;
 
-struct World : Trait<World> {
+struct World : WorldTrait<World> {
     static const Factory<WorldInit> factory;
     [[nodiscard]] static Entity create(WorldInit init = {});
 };
 
-struct WorldClock : Trait<WorldClock> {
+struct WorldClock : WorldTrait<WorldClock> {
     [[nodiscard]] static WorldClock attach(Entity entity);
     static bool detach(Entity entity);
 
@@ -804,6 +814,15 @@ std::optional<TraitProvider> find_trait(Entity entity, std::type_index trait) {
         }
     }
     return std::nullopt;
+}
+
+bool is_world(Entity entity) {
+    // World identity is local even though the public World Trait lookup follows a link.
+    return find_trait(entity, typeid(World)).has_value();
+}
+
+Entity world_trait_entity(Entity entity) {
+    return is_world(entity) ? entity : entity.world();
 }
 
 const void* find_trait_method(std::type_index component, std::type_index trait, std::type_index method) {
@@ -1139,6 +1158,7 @@ bool History::detach(Entity entity) {
 }
 
 WorldClock WorldClock::attach(Entity entity) {
+    if (!detail::is_world(entity)) throw std::invalid_argument("WorldClock requires a World entity");
     if (auto current = entity.trait<WorldClock>()) return *current;
     entity.add<detail::WorldClockComponent>();
     return entity.trait<WorldClock>().value();
@@ -1285,7 +1305,7 @@ void register_entity(Entity world, std::string_view name, Entity entity) {
 
 Entity get_world(Entity entity) {
     const auto* reference = get<detail::WorldRef>(entity);
-    return reference && reference->entity.trait<World>() ? reference->entity : Entity::None;
+    return reference && detail::is_world(reference->entity) ? reference->entity : Entity::None;
 }
 
 void set_world(Entity entity, Entity world) {
@@ -1319,7 +1339,7 @@ namespace iroha::detail {
 
 [[nodiscard]] Entity clone_tree_in_world(Entity source, Entity world, Entity parent) {
     require_alive(source);
-    if (source.trait<World>()) throw std::invalid_argument("Cannot clone a World");
+    if (is_world(source)) throw std::invalid_argument("Cannot clone a World");
     const auto copy = Entity::create(world);
     try {
         for (auto& [type, table] : payloads()) {
@@ -1374,7 +1394,7 @@ export namespace iroha {
         ancestor = link ? link->entity : std::nullopt;
     }
 
-    const auto world = parent.trait<World>() ? parent : parent.world();
+    const auto world = detail::world_trait_entity(parent);
     return detail::clone_tree_in_world(source, world, parent);
 }
 
@@ -2011,7 +2031,7 @@ void timer(detail::ClockSource auto const& clock, WorldTime delay, Behavior<void
 const Factory<WorldInit> World::factory{.build = [](Entity entity, WorldInit init) {
     detail::validate_epoch(init.epoch);
     detail::validate_time_scale(init.time_scale);
-    if (!entity.trait<World>()) entity.add<detail::WorldComponent>();
+    if (!detail::is_world(entity)) entity.add<detail::WorldComponent>();
     const auto clock = WorldClock::attach(entity);
     (void)EntityRegistry::attach(entity);
     clock.epoch = init.epoch;

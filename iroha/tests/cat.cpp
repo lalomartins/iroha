@@ -744,10 +744,68 @@ void factories() {
     check(!is_alive(failed_root) && !is_alive(failed_child), "Failed factory leaked its tree");
 }
 
+struct WorldJournal : WorldTrait<WorldJournal> {
+    Entity get_owner() const { return call<&WorldJournal::get_owner>(); }
+    Property<Entity, &WorldJournal::get_owner> owner{*this};
+};
+
+struct JournalProvider {
+    Behavior<Entity(const Component&)> owner;
+};
+
+void world_trait_lookup() {
+    define(ComponentDefinition<JournalProvider>{
+        .behaviors = {.owner = [](const Component& self) { return self.entity(); }},
+        .implements = {implement<WorldJournal>().bind<&WorldJournal::get_owner, &JournalProvider::owner>()},
+    });
+
+    const auto first = World::create({.time_scale = 2});
+    const auto second = Entity::create(first);
+    World::factory.apply(second, {});
+    first.add<JournalProvider>();
+    const auto member = Entity::create(first);
+    const auto& component = member.add<JournalProvider>();
+    const auto cached = component.trait<WorldJournal>();
+    check(cached && cached->entity() == first && cached->owner.get() == first,
+        "Component lookup did not bind its World provider");
+    check(member.trait<World>().value().entity() == first && component.trait<World>().value().entity() == first,
+        "World lookup did not resolve the associated World");
+    const auto clock = component.trait<WorldClock>();
+    check(clock && clock->entity() == first && clock->time_scale.get() == 2,
+        "Clock lookup did not use the associated World");
+
+    check(second.world() == first && second.trait<World>().value().entity() == second && !second.trait<WorldJournal>(),
+        "A World fell back to a linked World for a World Trait");
+    member.set_world(second);
+    check(!member.trait<WorldJournal>(), "World Trait lookup fell back to the member's local provider");
+    second.add<JournalProvider>();
+    check(member.trait<WorldJournal>().value().owner.get() == second && cached->owner.get() == first,
+        "Changing Worlds did not isolate providers or redirected a cached Trait");
+
+    const auto unlinked = Entity::create();
+    unlinked.add<JournalProvider>();
+    unlinked.set_parent(first);
+    check(!unlinked.trait<World>() && !unlinked.trait<WorldJournal>() && !unlinked.trait<WorldClock>(),
+        "World Trait lookup used a hierarchy parent or an unlinked local provider");
+    unlinked.set_world(member);
+    check(!unlinked.trait<World>() && !unlinked.trait<WorldJournal>(),
+        "World Trait lookup followed a link through a non-World entity");
+    expect_throw<std::invalid_argument>([&] { (void)WorldClock::attach(member); });
+
+    first.remove<JournalProvider>();
+    check(!cached->is_alive() && member.trait<WorldJournal>().value().owner.get() == second,
+        "Removing a World provider invalidated an unrelated provider or kept the old Trait alive");
+    second.destroy();
+    check(!member.trait<World>() && !component.trait<WorldJournal>() && !member.trait<WorldClock>(),
+        "A stale World link still provided World Traits");
+    unlinked.destroy();
+    member.destroy();
+    first.destroy();
+}
+
 void world_clock_time_and_tickers() {
     using namespace std::chrono;
-    Entity clock = create_entity();
-    (void)WorldClock::attach(clock);
+    Entity clock = World::create();
     const auto access = clock.trait<WorldClock>();
     check(access && access->elapsed.get() == WorldTime::zero() && !access->paused,
         "Clock Trait did not expose initial state");
@@ -836,8 +894,7 @@ void releasable_tickers() {
 
 void world_clock_alarms_and_ordering() {
     using namespace std::chrono;
-    Entity clock = create_entity();
-    (void)WorldClock::attach(clock);
+    Entity clock = World::create();
     create_payload<ObservableState>(clock);
     struct StateReaction {};
     int reactions = 0;
@@ -888,8 +945,7 @@ void world_clock_alarms_and_ordering() {
 
 void world_clock_lifecycle() {
     using namespace std::chrono;
-    Entity clock = create_entity();
-    (void)WorldClock::attach(clock);
+    Entity clock = World::create();
     int ticks = 0;
     auto old_id = ticker(clock, seconds{1}, [&](const Event<Tick>&) {
         ++ticks;
@@ -931,11 +987,9 @@ void world_clock_lifecycle() {
 
 void independent_world_clocks() {
     using namespace std::chrono;
-    Entity first = create_entity();
-    Entity second = create_entity();
+    Entity first = World::create();
+    Entity second = World::create();
     set_parent(second, first);
-    (void)WorldClock::attach(first);
-    (void)WorldClock::attach(second);
     set_time_scale(second, 3);
 
     int first_ticks = 0;
@@ -1492,6 +1546,7 @@ int main() {
         observable_failures();
         change_aware_updates();
         factories();
+        world_trait_lookup();
         world_clock_time_and_tickers();
         releasable_tickers();
         world_clock_alarms_and_ordering();
