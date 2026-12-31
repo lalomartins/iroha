@@ -18,7 +18,7 @@ namespace aleph::smoke {
 void implement_module() {
     using namespace iroha;
     if (!is_payload_registered<EntryContent>() || !find_component_definition<::objects::Catalog>()
-        || !find_component_definition<parlay::InteractionSession>()) {
+        || !is_payload_registered<parlay::InteractionState>()) {
         throw std::logic_error("journal dependencies were not initialized before its Behaviors");
     }
     implement<Entry::Component>({

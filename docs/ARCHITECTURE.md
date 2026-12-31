@@ -38,7 +38,7 @@ A typed Factory runs a construction Behavior against either a newly allocated En
 
 Parlay is a standalone Iroha library for declarative interactions. Each immutable definition is reusable across Entity-backed sessions with independent execution and participant bindings. The runner exposes observable presentation state and waits at dialogue, choice and turn boundaries. Game effects operate on ordinary Entity Payloads, and presentation remains independent of execution. See [Parlay](PARLAY.md).
 
-World marks an Entity as a world without requiring any Payloads. Entities may explicitly link to a world using `set_world`, independently of their parent relationships. `World::create` uses its static Factory to construct a World, configure its WorldClock and install an EntityRegistry for named Entity lookup. WorldClock is a built-in Component for advancing scaled world time, independent of any particular game or presentation. Its owned state and schedules support a calendar reference, recurring tick events and one-shot alarms. The application supplies elapsed wall time on the owning thread, and deadlines are processed through the Iroha event queue in chronological order.
+The World Trait marks an Entity as a world. Entities may explicitly link to a world using `set_world`, independently of their parent relationships. `World::create` uses its static Factory to install the World, WorldClock, and EntityRegistry Traits. WorldClock advances scaled world time and supports a calendar reference, recurring tick events, and one-shot alarms. The application supplies elapsed wall time on the owning thread, and deadlines are processed through the Iroha event queue in chronological order.
 
 ## Future Iroha runtime
 

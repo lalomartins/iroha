@@ -467,23 +467,12 @@ void set_child(Entity wrapper, Entity child, bool propagate = true);
 [[nodiscard]] std::span<const Entity> children_of(Entity parent);
 bool destroy_tree(Entity root);
 
-struct WorldRef {
-    Entity entity = Entity::None;
-    bool operator==(const WorldRef&) const = default;
-};
+struct EntityRegistry : Trait<EntityRegistry> {
+    [[nodiscard]] static EntityRegistry attach(Entity entity);
+    static bool detach(Entity entity);
 
-struct NamedEntities : Trait<NamedEntities> {
-    void insert(std::string_view name, Entity entity) const { call<&NamedEntities::insert>(name, entity); }
-    [[nodiscard]] Entity find(std::string_view name) const { return call<&NamedEntities::find>(name); }
-};
-
-struct EntityRegistry {
-    Behavior<void(const Component&, std::string_view, Entity)> insert;
-    Behavior<Entity(const Component&, std::string_view)> find;
-};
-
-struct EntityRegistryState {
-    std::map<std::string, Entity, std::less<>> entities;
+    void insert(std::string_view name, Entity entity) const { call<&EntityRegistry::insert>(name, entity); }
+    [[nodiscard]] Entity find(std::string_view name) const { return call<&EntityRegistry::find>(name); }
 };
 
 template <typename T>
@@ -533,23 +522,18 @@ struct HistoryState {
     bool operator==(const HistoryState&) const = default;
 };
 
-struct History {
-    Behavior<void(const Component&, HistoryEntry)> push;
-    Behavior<void(const Component&)> pop;
-    Behavior<void(const Component&, HistoryEntry)> replace;
-    Behavior<HistoryState(const Component&)> inspect;
-    Behavior<std::optional<HistoryEntry>(const Component&)> current;
-};
+struct History : Trait<History> {
+    [[nodiscard]] static History attach(Entity entity);
+    static bool detach(Entity entity);
 
-struct HistoryAccess : Trait<HistoryAccess> {
-    void push(HistoryEntry entry) const { call<&HistoryAccess::push>(std::move(entry)); }
-    void pop() const { call<&HistoryAccess::pop>(); }
-    void replace(HistoryEntry entry) const { call<&HistoryAccess::replace>(std::move(entry)); }
-    [[nodiscard]] HistoryState inspect() const { return call<&HistoryAccess::inspect>(); }
-    [[nodiscard]] std::optional<HistoryEntry> get_current() const { return call<&HistoryAccess::get_current>(); }
+    void push(HistoryEntry entry) const { call<&History::push>(std::move(entry)); }
+    void pop() const { call<&History::pop>(); }
+    void replace(HistoryEntry entry) const { call<&History::replace>(std::move(entry)); }
+    [[nodiscard]] HistoryState inspect() const { return call<&History::inspect>(); }
+    [[nodiscard]] std::optional<HistoryEntry> get_current() const { return call<&History::get_current>(); }
 
-    Property<HistoryState, &HistoryAccess::inspect> state{*this};
-    Property<std::optional<HistoryEntry>, &HistoryAccess::get_current> current{*this};
+    Property<HistoryState, &History::inspect> state{*this};
+    Property<std::optional<HistoryEntry>, &History::get_current> current{*this};
 };
 
 // Elapsed world time is independent of any particular calendar or wall clock.
@@ -571,13 +555,6 @@ struct TimeScaleChanged {
 
 using AlarmBehavior = Behavior<void(WorldTime)>;
 
-struct WorldClockState {
-    WorldTime elapsed{};
-    double time_scale = 1.0;
-    bool paused = false;
-    std::optional<WorldTimestamp> epoch;
-};
-
 struct WorldInit {
     std::optional<WorldTimestamp> epoch;
     double time_scale = 1.0;
@@ -587,12 +564,99 @@ struct WorldInit {
 template <typename... Args>
 struct Factory;
 
-struct World {
+struct World : Trait<World> {
     static const Factory<WorldInit> factory;
     [[nodiscard]] static Entity create(WorldInit init = {});
 };
 
-struct WorldClock {
+struct WorldClock : Trait<WorldClock> {
+    [[nodiscard]] static WorldClock attach(Entity entity);
+    static bool detach(Entity entity);
+
+    [[nodiscard]] WorldTime now() const { return call<&WorldClock::now>(); }
+    [[nodiscard]] std::optional<WorldTimestamp> get_timestamp() const { return call<&WorldClock::get_timestamp>(); }
+    [[nodiscard]] double get_time_scale() const { return call<&WorldClock::get_time_scale>(); }
+    [[nodiscard]] bool is_paused() const { return call<&WorldClock::is_paused>(); }
+    [[nodiscard]] std::optional<WorldTimestamp> get_epoch() const { return call<&WorldClock::get_epoch>(); }
+    void set_time_scale(double value) const { call<&WorldClock::set_time_scale>(value); }
+    void set_paused(bool value) const { call<&WorldClock::set_paused>(value); }
+    void set_epoch(std::optional<WorldTimestamp> value) const { call<&WorldClock::set_epoch>(value); }
+    void advance(WorldTime wall_elapsed) const { call<&WorldClock::advance>(wall_elapsed); }
+    TickerId create_ticker(WorldTime resolution, WorldTime offset = {}) const {
+        return call<&WorldClock::create_ticker>(resolution, offset);
+    }
+    TickerId subscribe_ticker(WorldTime resolution, WorldTime offset, Behavior<void(const Event<Tick>&)> handler) const {
+        return call<&WorldClock::subscribe_ticker>(resolution, offset, std::move(handler));
+    }
+    TickerId ticker(WorldTime resolution, WorldTime offset, Behavior<void(const Event<Tick>&)> handler) const {
+        return subscribe_ticker(resolution, offset, std::move(handler));
+    }
+    TickerId ticker(WorldTime resolution, Behavior<void(const Event<Tick>&)> handler) const {
+        return ticker(resolution, {}, std::move(handler));
+    }
+    bool release_ticker(TickerId id) const { return call<&WorldClock::release_ticker>(id); }
+    void schedule_alarm(WorldTime deadline, AlarmBehavior handler) const {
+        call<&WorldClock::schedule_alarm>(deadline, std::move(handler));
+    }
+    void alarm(WorldTime deadline, AlarmBehavior handler) const { schedule_alarm(deadline, std::move(handler)); }
+    void alarm(WorldTimestamp deadline, AlarmBehavior handler) const;
+    void alarm(WorldTime deadline, Behavior<void()> handler) const;
+    void alarm(WorldTimestamp deadline, Behavior<void()> handler) const;
+    void timer(WorldTime delay, AlarmBehavior handler) const;
+    void timer(WorldTime delay, Behavior<void()> handler) const;
+
+    Property<WorldTime, &WorldClock::now> elapsed{*this};
+    Property<std::optional<WorldTimestamp>, &WorldClock::get_timestamp> timestamp{*this};
+    Property<double, &WorldClock::get_time_scale, &WorldClock::set_time_scale> time_scale{*this};
+    Property<bool, &WorldClock::is_paused, &WorldClock::set_paused> paused{*this};
+    Property<std::optional<WorldTimestamp>, &WorldClock::get_epoch, &WorldClock::set_epoch> epoch{*this};
+};
+
+}
+
+export namespace std {
+template <>
+struct hash<iroha::Entity> {
+    constexpr size_t operator()(iroha::Entity entity) const noexcept {
+        return entity.value();
+    }
+};
+}
+
+namespace iroha::detail {
+
+struct WorldComponent {};
+
+struct WorldRef {
+    Entity entity = Entity::None;
+    bool operator==(const WorldRef&) const = default;
+};
+
+struct EntityRegistryComponent {
+    Behavior<void(const Component&, std::string_view, Entity)> insert;
+    Behavior<Entity(const Component&, std::string_view)> find;
+};
+
+struct EntityRegistryState {
+    std::map<std::string, Entity, std::less<>> entities;
+};
+
+struct HistoryComponent {
+    Behavior<void(const Component&, HistoryEntry)> push;
+    Behavior<void(const Component&)> pop;
+    Behavior<void(const Component&, HistoryEntry)> replace;
+    Behavior<HistoryState(const Component&)> inspect;
+    Behavior<std::optional<HistoryEntry>(const Component&)> current;
+};
+
+struct WorldClockState {
+    WorldTime elapsed{};
+    double time_scale = 1.0;
+    bool paused = false;
+    std::optional<WorldTimestamp> epoch;
+};
+
+struct WorldClockComponent {
     Behavior<WorldTime(const Component&)> now;
     Behavior<std::optional<WorldTimestamp>(const Component&)> timestamp;
     Behavior<void(const Component&, WorldTime)> advance;
@@ -608,58 +672,6 @@ struct WorldClock {
     Behavior<TickerId(const Component&, WorldTime, WorldTime, Behavior<void(const Event<Tick>&)>)> ticker;
 };
 
-struct Clock : Trait<Clock> {
-    [[nodiscard]] WorldTime now() const { return call<&Clock::now>(); }
-    [[nodiscard]] std::optional<WorldTimestamp> get_timestamp() const { return call<&Clock::get_timestamp>(); }
-    [[nodiscard]] double get_time_scale() const { return call<&Clock::get_time_scale>(); }
-    [[nodiscard]] bool is_paused() const { return call<&Clock::is_paused>(); }
-    [[nodiscard]] std::optional<WorldTimestamp> get_epoch() const { return call<&Clock::get_epoch>(); }
-    void set_time_scale(double value) const { call<&Clock::set_time_scale>(value); }
-    void set_paused(bool value) const { call<&Clock::set_paused>(value); }
-    void set_epoch(std::optional<WorldTimestamp> value) const { call<&Clock::set_epoch>(value); }
-    void advance(WorldTime wall_elapsed) const { call<&Clock::advance>(wall_elapsed); }
-    TickerId create_ticker(WorldTime resolution, WorldTime offset = {}) const {
-        return call<&Clock::create_ticker>(resolution, offset);
-    }
-    TickerId subscribe_ticker(WorldTime resolution, WorldTime offset, Behavior<void(const Event<Tick>&)> handler) const {
-        return call<&Clock::subscribe_ticker>(resolution, offset, std::move(handler));
-    }
-    TickerId ticker(WorldTime resolution, WorldTime offset, Behavior<void(const Event<Tick>&)> handler) const {
-        return subscribe_ticker(resolution, offset, std::move(handler));
-    }
-    TickerId ticker(WorldTime resolution, Behavior<void(const Event<Tick>&)> handler) const {
-        return ticker(resolution, {}, std::move(handler));
-    }
-    bool release_ticker(TickerId id) const { return call<&Clock::release_ticker>(id); }
-    void schedule_alarm(WorldTime deadline, AlarmBehavior handler) const {
-        call<&Clock::schedule_alarm>(deadline, std::move(handler));
-    }
-    void alarm(WorldTime deadline, AlarmBehavior handler) const { schedule_alarm(deadline, std::move(handler)); }
-    void alarm(WorldTimestamp deadline, AlarmBehavior handler) const;
-    void alarm(WorldTime deadline, Behavior<void()> handler) const;
-    void alarm(WorldTimestamp deadline, Behavior<void()> handler) const;
-    void timer(WorldTime delay, AlarmBehavior handler) const;
-    void timer(WorldTime delay, Behavior<void()> handler) const;
-
-    Property<WorldTime, &Clock::now> elapsed{*this};
-    Property<std::optional<WorldTimestamp>, &Clock::get_timestamp> timestamp{*this};
-    Property<double, &Clock::get_time_scale, &Clock::set_time_scale> time_scale{*this};
-    Property<bool, &Clock::is_paused, &Clock::set_paused> paused{*this};
-    Property<std::optional<WorldTimestamp>, &Clock::get_epoch, &Clock::set_epoch> epoch{*this};
-};
-
-}
-
-export namespace std {
-template <>
-struct hash<iroha::Entity> {
-    constexpr size_t operator()(iroha::Entity entity) const noexcept {
-        return entity.value();
-    }
-};
-}
-
-namespace iroha::detail {
 
 constexpr unsigned index_bits = 20;
 constexpr std::uint32_t index_mask = (std::uint32_t{1} << index_bits) - 1;
@@ -1106,6 +1118,36 @@ export namespace iroha {
 
 void init_module();
 
+EntityRegistry EntityRegistry::attach(Entity entity) {
+    if (auto current = entity.trait<EntityRegistry>()) return *current;
+    entity.add<detail::EntityRegistryComponent>();
+    return entity.trait<EntityRegistry>().value();
+}
+
+bool EntityRegistry::detach(Entity entity) {
+    return entity.remove<detail::EntityRegistryComponent>();
+}
+
+History History::attach(Entity entity) {
+    if (auto current = entity.trait<History>()) return *current;
+    entity.add<detail::HistoryComponent>();
+    return entity.trait<History>().value();
+}
+
+bool History::detach(Entity entity) {
+    return entity.remove<detail::HistoryComponent>();
+}
+
+WorldClock WorldClock::attach(Entity entity) {
+    if (auto current = entity.trait<WorldClock>()) return *current;
+    entity.add<detail::WorldClockComponent>();
+    return entity.trait<WorldClock>().value();
+}
+
+bool WorldClock::detach(Entity entity) {
+    return entity.remove<detail::WorldClockComponent>();
+}
+
 Entity create_entity() {
     init_module();
     return detail::handles.allocate();
@@ -1229,29 +1271,29 @@ bool destroy_component(Entity entity) {
 }
 
 void register_entity(Entity world, std::string_view name, Entity entity) {
-    const auto registry = world.trait<NamedEntities>();
+    const auto registry = world.trait<EntityRegistry>();
     if (!registry) {
-        throw std::invalid_argument("Entity has no EntityRegistry component");
+        throw std::invalid_argument("Entity has no EntityRegistry");
     }
     registry->insert(name, entity);
 }
 
 [[nodiscard]] Entity find_entity(Entity world, std::string_view name) {
-    const auto registry = world.trait<NamedEntities>();
+    const auto registry = world.trait<EntityRegistry>();
     return registry ? registry->find(name) : Entity::None;
 }
 
 Entity get_world(Entity entity) {
-    const auto* reference = get<WorldRef>(entity);
-    return reference && find_component<World>(reference->entity) ? reference->entity : Entity::None;
+    const auto* reference = get<detail::WorldRef>(entity);
+    return reference && reference->entity.trait<World>() ? reference->entity : Entity::None;
 }
 
 void set_world(Entity entity, Entity world) {
     detail::require_alive(entity);
-    if (auto* reference = get<WorldRef>(entity)) {
+    if (auto* reference = get<detail::WorldRef>(entity)) {
         reference->entity = world;
     } else if (world) {
-        create_payload<WorldRef>(entity, world);
+        create_payload<detail::WorldRef>(entity, world);
     }
 }
 
@@ -1277,7 +1319,7 @@ namespace iroha::detail {
 
 [[nodiscard]] Entity clone_tree_in_world(Entity source, Entity world, Entity parent) {
     require_alive(source);
-    if (source.component<World>()) throw std::invalid_argument("Cannot clone a World");
+    if (source.trait<World>()) throw std::invalid_argument("Cannot clone a World");
     const auto copy = Entity::create(world);
     try {
         for (auto& [type, table] : payloads()) {
@@ -1332,7 +1374,7 @@ export namespace iroha {
         ancestor = link ? link->entity : std::nullopt;
     }
 
-    const auto world = parent.component<World>() ? parent : parent.world();
+    const auto world = parent.trait<World>() ? parent : parent.world();
     return detail::clone_tree_in_world(source, world, parent);
 }
 
@@ -1512,25 +1554,25 @@ Entity Entity::create() {
 }
 
 void push_history(Entity entity, HistoryEntry entry) {
-    const auto history = entity.trait<HistoryAccess>();
+    const auto history = entity.trait<History>();
     if (!history) throw std::invalid_argument("Entity has no History");
     history->push(std::move(entry));
 }
 
 void pop_history(Entity entity) {
-    const auto history = entity.trait<HistoryAccess>();
+    const auto history = entity.trait<History>();
     if (!history) throw std::invalid_argument("Entity has no History");
     history->pop();
 }
 
 void replace_history(Entity entity, HistoryEntry entry) {
-    const auto history = entity.trait<HistoryAccess>();
+    const auto history = entity.trait<History>();
     if (!history) throw std::invalid_argument("Entity has no History");
     history->replace(std::move(entry));
 }
 
 [[nodiscard]] HistoryState inspect_history(Entity entity) {
-    const auto history = entity.trait<HistoryAccess>();
+    const auto history = entity.trait<History>();
     if (!history) throw std::invalid_argument("Entity has no History");
     return history->state.get();
 }
@@ -1664,12 +1706,6 @@ bool valid_time(WorldTime value) {
     return std::isfinite(value.count()) && value >= WorldTime::zero();
 }
 
-const Component& world_clock(Entity entity) {
-    auto* clock = iroha::find_component<WorldClock>(entity);
-    if (!clock) throw std::invalid_argument("Entity has no WorldClock");
-    return *clock;
-}
-
 Entity clock_entity(Entity entity) { return entity; }
 Entity clock_entity(const Component& component) { return component.entity(); }
 
@@ -1678,8 +1714,8 @@ concept ClockSource = requires(const T& clock) {
     { clock_entity(clock) } -> std::same_as<Entity>;
 };
 
-Clock clock_access(ClockSource auto const& source) {
-    const auto clock = clock_entity(source).template trait<Clock>();
+WorldClock clock_access(ClockSource auto const& source) {
+    const auto clock = clock_entity(source).template trait<WorldClock>();
     if (!clock) throw std::invalid_argument("Entity has no WorldClock");
     return *clock;
 }
@@ -1922,28 +1958,28 @@ void alarm(detail::ClockSource auto const& clock, WorldTime deadline, AlarmBehav
     detail::clock_access(clock).alarm(deadline, std::move(handler));
 }
 
-void Clock::alarm(WorldTimestamp deadline, AlarmBehavior handler) const {
+void WorldClock::alarm(WorldTimestamp deadline, AlarmBehavior handler) const {
     const auto reference = epoch.get();
     if (!reference) throw std::logic_error("WorldClock has no epoch");
     alarm(deadline - *reference, std::move(handler));
 }
 
-void Clock::timer(WorldTime delay, AlarmBehavior handler) const {
+void WorldClock::timer(WorldTime delay, AlarmBehavior handler) const {
     if (!detail::valid_time(delay)) throw std::invalid_argument("Invalid timer delay");
     alarm(now() + delay, std::move(handler));
 }
 
-void Clock::alarm(WorldTime deadline, Behavior<void()> handler) const {
+void WorldClock::alarm(WorldTime deadline, Behavior<void()> handler) const {
     if (!handler) throw std::invalid_argument("Alarm needs a Behavior");
     alarm(deadline, [handler = std::move(handler)](WorldTime) { handler(); });
 }
 
-void Clock::alarm(WorldTimestamp deadline, Behavior<void()> handler) const {
+void WorldClock::alarm(WorldTimestamp deadline, Behavior<void()> handler) const {
     if (!handler) throw std::invalid_argument("Alarm needs a Behavior");
     alarm(deadline, [handler = std::move(handler)](WorldTime) { handler(); });
 }
 
-void Clock::timer(WorldTime delay, Behavior<void()> handler) const {
+void WorldClock::timer(WorldTime delay, Behavior<void()> handler) const {
     if (!detail::valid_time(delay)) throw std::invalid_argument("Invalid timer delay");
     alarm(now() + delay, std::move(handler));
 }
@@ -1975,11 +2011,16 @@ void timer(detail::ClockSource auto const& clock, WorldTime delay, Behavior<void
 const Factory<WorldInit> World::factory{.build = [](Entity entity, WorldInit init) {
     detail::validate_epoch(init.epoch);
     detail::validate_time_scale(init.time_scale);
-    if (!find_component<World>(entity)) create_component<World>(entity);
-    if (!find_component<WorldClock>(entity)) create_component<WorldClock>(entity);
-    if (!find_component<EntityRegistry>(entity)) create_component<EntityRegistry>(entity);
-    set_epoch(entity, init.epoch);
-    detail::change_clock_speed(detail::world_clock(entity), init.time_scale, init.paused);
+    if (!entity.trait<World>()) entity.add<detail::WorldComponent>();
+    const auto clock = WorldClock::attach(entity);
+    (void)EntityRegistry::attach(entity);
+    clock.epoch = init.epoch;
+    if (const auto* builtin = entity.component<detail::WorldClockComponent>()) {
+        detail::change_clock_speed(*builtin, init.time_scale, init.paused);
+    } else {
+        clock.time_scale = init.time_scale;
+        clock.paused = init.paused;
+    }
 }};
 
 Entity World::create(WorldInit init) {
@@ -1993,7 +2034,7 @@ namespace iroha::detail {
 void register_builtins() {
     register_hierarchy();
     define(ComponentDefinition<Observable>{.shared = {require_payload<Observers>()}});
-    define(ComponentDefinition<History>{
+    define(ComponentDefinition<HistoryComponent>{
         .behaviors = {
             .push = [](const Component& self, HistoryEntry entry) {
                 self.entity().update<HistoryState>([entry = std::move(entry)](HistoryState& state) {
@@ -2015,15 +2056,15 @@ void register_builtins() {
             .current = [](const Component& self) { return self.shared<HistoryState>()->current(); },
         },
         .shared = {require_payload<HistoryState>()},
-        .implements = {implement<HistoryAccess>()
-            .bind<&HistoryAccess::push, &History::push>()
-            .bind<&HistoryAccess::pop, &History::pop>()
-            .bind<&HistoryAccess::replace, &History::replace>()
-            .bind<&HistoryAccess::inspect, &History::inspect>()
-            .bind<&HistoryAccess::get_current, &History::current>()},
+        .implements = {implement<History>()
+            .bind<&History::push, &HistoryComponent::push>()
+            .bind<&History::pop, &HistoryComponent::pop>()
+            .bind<&History::replace, &HistoryComponent::replace>()
+            .bind<&History::inspect, &HistoryComponent::inspect>()
+            .bind<&History::get_current, &HistoryComponent::current>()},
     });
-    define(ComponentDefinition<World>{});
-    define(ComponentDefinition<EntityRegistry>{
+    define(ComponentDefinition<WorldComponent>{.implements = {implement<World>()}});
+    define(ComponentDefinition<EntityRegistryComponent>{
         .behaviors = {
             .insert = [](const Component& self, std::string_view name, Entity entity) {
                 require_alive(entity);
@@ -2036,12 +2077,12 @@ void register_builtins() {
             },
         },
         .owned = {require_payload<EntityRegistryState>()},
-        .implements = {implement<NamedEntities>()
-            .bind<&NamedEntities::insert, &EntityRegistry::insert>()
-            .bind<&NamedEntities::find, &EntityRegistry::find>()},
+        .implements = {implement<EntityRegistry>()
+            .bind<&EntityRegistry::insert, &EntityRegistryComponent::insert>()
+            .bind<&EntityRegistry::find, &EntityRegistryComponent::find>()},
     });
     iroha::register_payload<WorldRef>();
-    define(ComponentDefinition<WorldClock>{
+    define(ComponentDefinition<WorldClockComponent>{
         .behaviors = {
             .now = [](const Component& self) { return self.get<WorldClockState>()->elapsed; },
             .timestamp = [](const Component& self) -> std::optional<WorldTimestamp> {
@@ -2074,20 +2115,20 @@ void register_builtins() {
         },
         .owned = {require_payload<WorldClockState>(), require_payload<ClockSchedule>()},
         .initializer = [](const Component& self) { self.get<ClockSchedule>()->owner = self.entity(); },
-        .implements = {implement<Clock>()
-            .bind<&Clock::now, &WorldClock::now>()
-            .bind<&Clock::get_timestamp, &WorldClock::timestamp>()
-            .bind<&Clock::advance, &WorldClock::advance>()
-            .bind<&Clock::set_time_scale, &WorldClock::set_time_scale>()
-            .bind<&Clock::set_paused, &WorldClock::set_paused>()
-            .bind<&Clock::set_epoch, &WorldClock::set_epoch>()
-            .bind<&Clock::create_ticker, &WorldClock::create_ticker>()
-            .bind<&Clock::release_ticker, &WorldClock::release_ticker>()
-            .bind<&Clock::schedule_alarm, &WorldClock::alarm>()
-            .bind<&Clock::get_time_scale, &WorldClock::time_scale>()
-            .bind<&Clock::is_paused, &WorldClock::paused>()
-            .bind<&Clock::get_epoch, &WorldClock::epoch>()
-            .bind<&Clock::subscribe_ticker, &WorldClock::ticker>()},
+        .implements = {implement<WorldClock>()
+            .bind<&WorldClock::now, &WorldClockComponent::now>()
+            .bind<&WorldClock::get_timestamp, &WorldClockComponent::timestamp>()
+            .bind<&WorldClock::advance, &WorldClockComponent::advance>()
+            .bind<&WorldClock::set_time_scale, &WorldClockComponent::set_time_scale>()
+            .bind<&WorldClock::set_paused, &WorldClockComponent::set_paused>()
+            .bind<&WorldClock::set_epoch, &WorldClockComponent::set_epoch>()
+            .bind<&WorldClock::create_ticker, &WorldClockComponent::create_ticker>()
+            .bind<&WorldClock::release_ticker, &WorldClockComponent::release_ticker>()
+            .bind<&WorldClock::schedule_alarm, &WorldClockComponent::alarm>()
+            .bind<&WorldClock::get_time_scale, &WorldClockComponent::time_scale>()
+            .bind<&WorldClock::is_paused, &WorldClockComponent::paused>()
+            .bind<&WorldClock::get_epoch, &WorldClockComponent::epoch>()
+            .bind<&WorldClock::subscribe_ticker, &WorldClockComponent::ticker>()},
     });
 }
 

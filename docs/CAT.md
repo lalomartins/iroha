@@ -382,11 +382,11 @@ Entity actor = Entity::create(world);
 
 The helpers manage the shared WorldRef Payload internally. Setting a World does not validate or take ownership of its target, and setting it to `Entity::None` clears the association. Looking up a missing, stale or non-World reference returns `Entity::None`. An operation such as `timer()` that requires a valid clock will reject that null Entity. Destroying a World does not destroy unrelated entities that refer to it.
 
-`World::create()` uses the static `World::factory` to create a World with a WorldClock and an EntityRegistry. Its optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity adds missing components and configures its clock.
+`World::create()` uses the static `World::factory` to create an Entity that provides the `World`, `WorldClock`, and `EntityRegistry` Traits. Use `entity.trait<World>()` to check whether an Entity is a World. The optional `WorldInit` argument accepts an epoch, a time scale (default 1), and pause status (default false). Applying `World::factory` to an existing Entity installs missing providers and configures its clock.
 
 ## Named entities
 
-Use `world.trait<NamedEntities>()` to look up or register names through the World's registry. `registry->insert(name, entity)` sets the mapping, and `registry->find(name)` returns `Entity::None` for missing or destroyed entries.
+Use `world.trait<EntityRegistry>()` to look up or register names through the World's registry. `registry->insert(name, entity)` sets the mapping, and `registry->find(name)` returns `Entity::None` for missing or destroyed entries.
 
 An EntityRegistry associates string names with Entity handles. Each world created by `World::create()` has its own registry, so different worlds can use the same names.
 
@@ -395,34 +395,33 @@ auto world = World::create();
 auto player = Entity::create_named(world, "player");
 
 // From a Behavior belonging to any component linked to this world:
-// auto player = find_entity(self.world(), "player");
+// auto player = self.world().trait<EntityRegistry>()->find("player");
 ```
 
 `register_entity()` copies the name and associates it with a live Entity. Registering the same name again replaces the previous association. Names are case-sensitive. `find_entity()` returns `Entity::None` when the name is absent, its target has been destroyed, or the registry is unavailable.
 
 `Entity::create_named(world, name)` creates an Entity linked to the supplied World and registers its name there. If registration fails, the newly created Entity is destroyed.
 
-Registrations refer to entities without owning them or modifying their World associations. An EntityRegistry can also be added to any Entity using `entity.add<EntityRegistry>()`. Its map is an owned Payload, so destroying the registry discards the associations. Applying the World Factory again preserves existing entries.
+Registrations refer to entities without owning them or modifying their World associations. Use `EntityRegistry::attach(entity)` for a standalone registry. `EntityRegistry::detach(entity)` removes the built-in provider and discards its associations. Applying the World Factory again preserves existing entries.
 
 ## History
 
-Attach the `History` Component and interact with it through its `HistoryAccess` Trait. Use `push`, `pop`, and `replace` for navigation. The read-only `current` and `state` Properties return snapshots. Observe the shared `HistoryState` Payload to react to committed changes.
+Use `History::attach(entity)` to install a History and obtain its Trait. Look up an existing History with `entity.trait<History>()`. Use `push`, `pop`, and `replace` for navigation. The read-only `current` and `state` Properties return snapshots. Observe the shared `HistoryState` Payload to react to committed changes. `History::detach(entity)` removes the built-in provider and preserves the shared state.
 
 ```cpp
-entity.add<History>();
-auto history = entity.trait<HistoryAccess>().value();
+auto history = History::attach(entity);
 history.push({"inventory", player});
 auto current = history.current.get();
 ```
 
 ## WorldClock
 
-`WorldClock` is a built-in Component that tracks elapsed world time and schedules recurring and one-shot work. A new instance starts at zero with a time scale of 1. The application advances the clock by elapsed wall time on the thread that owns the world.
+`WorldClock` tracks elapsed world time and schedules recurring and one-shot work. Look it up on a World or use `WorldClock::attach(entity)` for a standalone clock. A new clock starts at zero with a time scale of 1. The application advances the clock by elapsed wall time on the thread that owns the world.
 
-Use the `Clock` Trait to read `elapsed` and `timestamp`, write `time_scale`, `paused`, and `epoch`, and call scheduling Behaviors. Assigning `time_scale` or `paused` delivers the same `TimeScaleChanged` events as the free functions.
+The `WorldClock` Trait exposes read-only `elapsed` and `timestamp` Properties, writable `time_scale`, `paused`, and `epoch` Properties, and scheduling Behaviors.
 
 ```cpp
-auto clock = world.trait<Clock>().value();
+auto clock = world.trait<WorldClock>().value();
 clock.time_scale = 2.0;
 clock.timer(std::chrono::minutes{10}, alarm_handler);
 clock.advance(frame_elapsed);
@@ -437,15 +436,16 @@ Entity world = World::create({
     .epoch = WorldTimestamp{sys_days{year{772} / March / 27} + hours{9}},
     .time_scale = 60.0
 });
-advance_clock(world, seconds{1});
+auto clock = world.trait<WorldClock>().value();
+clock.advance(seconds{1});
 
-// now(world) == minutes{1}
-// timestamp(world) == the fictional date at 09:01
+// clock.elapsed.get() == minutes{1}
+// clock.timestamp.get() == the fictional date at 09:01
 ```
 
-`WorldTime` is a fractional-millisecond `std::chrono::duration`, so ordinary chrono durations work as arguments. `now()` returns the elapsed duration since the clock started. `timestamp()` returns an optional `WorldTimestamp` equal to the configured epoch plus elapsed time. Use `set_epoch(world, std::nullopt)` to remove the epoch.
+`WorldTime` is a fractional-millisecond `std::chrono::duration`, so ordinary chrono durations work as arguments. `clock.elapsed` gives the duration since the clock started. `clock.timestamp` gives an optional `WorldTimestamp` equal to the configured epoch plus elapsed time. Assign `std::nullopt` to `clock.epoch` to remove the epoch.
 
-The scale can be any finite nonnegative number. Zero scale freezes time, and `set_paused(world, true)` temporarily freezes it while retaining the configured scale. Changes to either setting emit a `TimeScaleChanged` event containing the previous and new scale and pause status. An identical setting produces no event.
+The scale can be any finite nonnegative number. Zero scale freezes time, and `clock.paused = true` temporarily freezes it while retaining the configured scale. Changes to either setting emit a `TimeScaleChanged` event containing the previous and new scale and pause status. An identical setting produces no event.
 
 ```cpp
 world.listen<TimeScaleChanged>([](const Event<TimeScaleChanged>& event) {
@@ -459,33 +459,33 @@ world.listen<TimeScaleChanged>([](const Event<TimeScaleChanged>& event) {
 A ticker has a positive resolution and a nonnegative offset from clock-zero. It ticks on that recurring schedule, starting at the first boundary strictly after the time at which it was registered.
 
 ```cpp
-auto minute_id = ticker(world, minutes{1}, [](const Event<Tick>& event) {
+auto minute_id = clock.ticker(minutes{1}, [](const Event<Tick>& event) {
     // event.data->time is the elapsed world time at the minute boundary.
 });
 
-auto hourly_id = ticker(world, hours{1}, [](const Event<Tick>& event) {
+auto hourly_id = clock.ticker(hours{1}, [](const Event<Tick>& event) {
     // Runs on hour boundaries relative to the clock start.
 });
 
-auto half_past_id = ticker(world, hours{1}, minutes{30}, [](const Event<Tick>& event) {
+auto half_past_id = clock.ticker(hours{1}, minutes{30}, [](const Event<Tick>& event) {
     // Runs on the corresponding half-hour boundaries.
 });
 ```
 
 `ticker()` creates or reuses the ticker identified by its resolution and offset, registers the supplied Behavior for its events, and returns its unique `TickerId`. Several Behaviors may subscribe to the same ticker without creating duplicate schedules. Use `create_ticker()` to establish a schedule without a handler and `listen<Tick>()` to observe its general events. Every tick carries its ID and exact elapsed deadline, and can propagate through the Entity hierarchy.
 
-Each call to `create_ticker()` acquires the schedule. Pair it with `release_ticker(clock, id)` when its owner no longer needs the ticker. Shared schedules are removed only after their last acquisition is released. Convenience `ticker()` listeners retain their acquisition until the clock is destroyed.
+Each call to `create_ticker()` acquires the schedule. Pair it with `clock.release_ticker(id)` when its owner no longer needs the ticker. Shared schedules are removed only after their last acquisition is released. Convenience `ticker()` listeners retain their acquisition until the clock is destroyed.
 
 ### Alarms and timers
 
 An alarm runs its Behavior once at an elapsed world deadline or at a world timestamp if an epoch has been configured. A timer is an alarm relative to the current elapsed time. Alarm Behaviors may accept the elapsed deadline or take no arguments.
 
 ```cpp
-alarm(world, hours{2}, [](WorldTime deadline) {
+clock.alarm(hours{2}, [](WorldTime deadline) {
     // Runs at the two-hour mark since clock start.
 });
 
-timer(world, minutes{10}, [] {
+clock.timer(minutes{10}, [] {
     // Runs ten world minutes after registration.
 });
 ```
@@ -494,7 +494,7 @@ An advance processes every crossed deadline in chronological order, including mi
 
 An alarm in the past is rejected. A deadline equal to now can run during the current advance or the next positive advance. A scale change during an advance applies to the next wall-time advance; pausing or setting the scale to zero stops the current advance at its last delivered time.
 
-`WorldClockState` and the schedules are owned Payloads of the WorldClock Component. Destroying it discards pending alarms and tickers and unregisters their convenience listeners. The Component may be recreated to start another clock at zero.
+`WorldClock::detach(entity)` removes the built-in clock, discards pending alarms and tickers, and unregisters their convenience listeners. Attaching a new clock starts it at zero. Previously acquired Traits stay expired after reattachment.
 
 ## Constructing more complex payloads
 
@@ -573,15 +573,15 @@ Entity methods are convenience APIs for the existing free functions, which remai
 | `entity.emit_state(payload)` | Replace a shared Payload unconditionally and deliver its state change event |
 | `entity.set(payload)` | Replace a shared payload if changed and notify matching observers |
 | `entity.update<T>(edit)` | Copy and edit the latest shared payload, then apply change-aware set semantics |
-| `advance_clock(entity, elapsed)` | Advance a WorldClock by elapsed wall time |
-| `now(entity)`, `timestamp(entity)` | Read elapsed world time or its optional epoch-based timestamp |
-| `set_time_scale(entity, scale)`, `set_paused(entity, paused)` | Control how wall time advances world time |
-| `set_epoch(entity, epoch)` | Set or remove the WorldClock's reference timestamp |
-| `create_ticker(entity, resolution, offset)` | Acquire a recurring ticker |
-| `release_ticker(entity, id)` | Release a ticker acquisition |
-| `ticker(entity, resolution, offset, behavior)` | Create or reuse a ticker and subscribe a Behavior; offset defaults to zero |
-| `alarm(entity, deadline, behavior)` | Schedule a one-shot Behavior |
-| `timer(entity, delay, behavior)` | Schedule a one-shot Behavior relative to now |
+| `clock.advance(elapsed)` | Advance a WorldClock by elapsed wall time |
+| `clock.elapsed`, `clock.timestamp` | Read elapsed world time or its optional epoch-based timestamp |
+| `clock.time_scale`, `clock.paused` | Control how wall time advances world time |
+| `clock.epoch` | Set or remove the WorldClock's reference timestamp |
+| `clock.create_ticker(resolution, offset)` | Acquire a recurring ticker |
+| `clock.release_ticker(id)` | Release a ticker acquisition |
+| `clock.ticker(resolution, offset, behavior)` | Create or reuse a ticker and subscribe a Behavior, with the offset defaulting to zero |
+| `clock.alarm(deadline, behavior)` | Schedule a one-shot Behavior |
+| `clock.timer(delay, behavior)` | Schedule a one-shot Behavior relative to now |
 
 Creation requires a live entity. Registering a component type twice, creating a second instance of the same component type on an entity, or creating duplicate shared data directly results in an exception. Destruction functions return whether the requested entity or component existed.
 

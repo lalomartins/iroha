@@ -18,6 +18,8 @@ void check(bool condition, const char* reason) {
     if (!condition) throw std::runtime_error(reason);
 }
 
+Session runner(Entity session) { return session.trait<Session>().value(); }
+
 const InteractionState& state(Entity session) { return *session.get<InteractionState>(); }
 
 void text(Entity session, std::string expected, MessageKind kind = MessageKind::dialogue) {
@@ -62,14 +64,14 @@ void nested_branches() {
     session.listen<ChoiceSelected>([&](const iroha::Event<ChoiceSelected>& event) {
         selections.push_back(event.data->choice.id);
     });
-    check(!advance(session) && choose(session, ask.id) && selections == std::vector{ask.id},
+    check(!run->advance() && run->choose(ask.id) && selections == std::vector{ask.id},
         "Menu accepted advance, rejected a choice or lost the selection event");
     text(session, "Answer");
-    check(advance(session) && state(session).choices.size() == 2 && !choose(session, skip.id),
+    check(run->advance() && state(session).choices.size() == 2 && !run->choose(skip.id),
         "Nested menu accepted sibling's stale choice");
-    check(choose(session, state(session).choices[0].id), "Nested choice failed");
+    check(run->choose(state(session).choices[0].id), "Nested choice failed");
     text(session, "More");
-    check(advance(session), "Nested terminal did not continue");
+    check(run->advance(), "Nested terminal did not continue");
     text(session, "Continue");
     int completions = 0;
     session.listen<InteractionFinished>([&](const iroha::Event<InteractionFinished>& event) {
@@ -77,23 +79,24 @@ void nested_branches() {
             "Completion event preceded committed state");
         ++completions;
     });
-    check(advance(session) && state(session).status == Status::completed && completions == 1
-        && !advance(session) && !cancel(session), "Completion did not stop execution");
+    check(run->advance() && state(session).status == Status::completed && completions == 1
+        && !run->advance() && !run->cancel(), "Completion did not stop execution");
     session.destroy();
+    check(!run->is_alive(), "Destroyed session left a live Trait");
 
-    auto skip_session = start_interaction(definition);
-    (void)advance(skip_session);
-    check(choose(skip_session, state(skip_session).choices[1].id), "Second sibling choice failed");
+    auto skip_session = definition.trait<Interaction>().value().start();
+    (void)runner(skip_session).advance();
+    check(runner(skip_session).choose(state(skip_session).choices[1].id), "Second sibling choice failed");
     text(skip_session, "Skipped");
-    (void)advance(skip_session);
+    (void)runner(skip_session).advance();
     text(skip_session, "Continue");
     skip_session.destroy();
 
-    auto empty_branch = start_interaction(definition);
-    (void)advance(empty_branch);
-    (void)choose(empty_branch, state(empty_branch).choices[0].id);
-    (void)advance(empty_branch);
-    (void)choose(empty_branch, state(empty_branch).choices[1].id);
+    auto empty_branch = definition.trait<Interaction>().value().start();
+    (void)runner(empty_branch).advance();
+    (void)runner(empty_branch).choose(state(empty_branch).choices[0].id);
+    (void)runner(empty_branch).advance();
+    (void)runner(empty_branch).choose(state(empty_branch).choices[1].id);
     text(empty_branch, "Continue");
     empty_branch.destroy();
     definition.destroy();
@@ -117,37 +120,37 @@ void dynamic_choices_and_instances() {
         }),
         line("unreachable", "Unreachable"),
     }, {.setup = [](Context& ctx) { ctx.session.add(LocalState{}); }});
-    check(text_evaluations == 0 && definition.get<InteractionDefinition>()->steps().size() == 2,
+    check(text_evaluations == 0 && definition.trait<Interaction>()->steps().size() == 2,
         "Definition evaluated dynamic text or lost authored steps");
     auto first_player = Entity::create();
     first_player.add(Inventory{2});
     auto second_player = Entity::create();
     second_player.add(Inventory{0});
-    auto a = start_interaction(definition, {.player = first_player});
-    auto b = start_interaction(definition, {.player = second_player});
+    auto a = definition.trait<Interaction>().value().start({.player = first_player});
+    auto b = definition.trait<Interaction>().value().start({.player = second_player});
     check(text_evaluations == 2 && iroha::resolve_text(state(a).choices[0].message.text).value == "Count 0"
         && iroha::resolve_text(state(b).choices[0].message.text).value == "Count 0", "Session initialization was shared");
     check(state(a).choices[1].available && !state(b).choices[1].available
         && iroha::resolve_text(*state(b).choices[1].condition_label).value == "Two gold", "Conditions did not use instance context");
     const auto old_a = state(a).choices[0].id;
     const auto old_b = state(b).choices[0].id;
-    check(!choose(a, old_b) && !choose(b, state(b).choices[1].id), "Foreign or disabled choice accepted");
-    check(choose(a, old_a) && iroha::resolve_text(state(a).choices[0].message.text).value == "Count 1"
-        && iroha::resolve_text(state(b).choices[0].message.text).value == "Count 0" && !choose(a, old_a), "Jump reused choice ID or session data");
+    check(!runner(a).choose(old_b) && !runner(b).choose(state(b).choices[1].id), "Foreign or disabled choice accepted");
+    check(runner(a).choose(old_a) && iroha::resolve_text(state(a).choices[0].message.text).value == "Count 1"
+        && iroha::resolve_text(state(b).choices[0].message.text).value == "Count 0" && !runner(a).choose(old_a), "Jump reused choice ID or session data");
     auto buy = state(a).choices[1].id;
     first_player.set(Inventory{0});
-    check(!choose(a, buy) && state(a).status == Status::awaiting_choice && !state(a).choices[1].available,
+    check(!runner(a).choose(buy) && state(a).status == Status::awaiting_choice && !state(a).choices[1].available,
         "Choice did not revalidate its condition");
     second_player.set(Inventory{2});
-    check(refresh_choices(b) && state(b).choices[1].available && !choose(b, old_b), "Refresh did not replace stale choices");
+    check(runner(b).refresh_choices() && state(b).choices[1].available && !runner(b).choose(old_b), "Refresh did not replace stale choices");
     int cancellations = 0;
     a.listen<InteractionFinished>([&](const iroha::Event<InteractionFinished>& event) {
         check(event.data->status == Status::cancelled && state(a).status == Status::cancelled, "Wrong cancellation event");
         ++cancellations;
     });
-    check(cancel(a) && cancellations == 1 && !cancel(a) && !choose(a, old_a), "Cancellation did not terminate");
+    check(runner(a).cancel() && cancellations == 1 && !runner(a).cancel() && !runner(a).choose(old_a), "Cancellation did not terminate");
     definition.destroy(); // A running session retains its immutable program.
-    check(choose(b, state(b).choices[2].id) && state(b).status == Status::completed, "Active session lost destroyed definition");
+    check(runner(b).choose(state(b).choices[2].id) && state(b).status == Status::completed, "Active session lost destroyed definition");
     a.destroy(); b.destroy(); first_player.destroy(); second_player.destroy();
 }
 
@@ -184,22 +187,22 @@ void effects_and_events() {
     player.observe<Inventory>([&](const iroha::StateEvent<Inventory>& event) {
         if (event.data->current->gold == 1) player.update<Inventory>([](Inventory& inventory) { ++inventory.gold; });
     });
-    auto session = start_interaction(definition, {.player = player, .npc = npc, .actors = {{"guide", guide}}});
+    auto session = definition.trait<Interaction>().value().start({.player = player, .npc = npc, .actors = {{"guide", guide}}});
     text(session, "Start");
     std::vector<InteractionState> views;
     session.observe<InteractionState>([&](const iroha::StateEvent<InteractionState>& event) { views.push_back(*event.data->current); });
     world.listen<Trigger>([&](const iroha::Event<Trigger>&) {
-        check(advance(session) && !advance(session), "Overlapping commands were accepted");
+        check(runner(session).advance() && !runner(session).advance(), "Overlapping commands were accepted");
     });
     world.emit(Trigger{});
     text(session, "3");
     check(order == std::vector{1,2,3} && state(session).message->actor == guide && views.size() == 1,
         "Effect and dynamic text ordering failed across queued events");
-    check(advance(session) && state(session).status == Status::yielded && state(session).turn_participant == guide,
+    check(runner(session).advance() && state(session).status == Status::yielded && state(session).turn_participant == guide,
         "Turn did not yield to named actor");
-    (void)advance(session);
+    (void)runner(session).advance();
     text(session, "Take item", MessageKind::action);
-    check(advance(session) && state(session).status == Status::completed, "Explicit end did not stop continuation");
+    check(runner(session).advance() && state(session).status == Status::completed, "Explicit end did not stop continuation");
     session.destroy(); definition.destroy(); player.destroy(); npc.destroy(); guide.destroy(); world.destroy();
 }
 
@@ -213,19 +216,19 @@ void validation_and_failures() {
     invalid([] { return interaction("bad", {node("same", {}), node("same", {})}); });
     invalid([] { return interaction("bad", {choice("a", "a"), line("between", "between"), choice("b", "b")}); });
     auto loop = interaction("infinite", {node("loop", {jump("loop")})});
-    auto session = start_interaction(loop);
+    auto session = loop.trait<Interaction>().value().start();
     check(state(session).status == Status::failed && !state(session).error.empty(), "Automatic loop did not stop");
     session.destroy(); loop.destroy();
     auto failure = interaction("exception", {effect([](Context&) { throw std::runtime_error("effect failed"); })});
-    session = start_interaction(failure);
+    session = failure.trait<Interaction>().value().start();
     check(state(session).status == Status::failed && state(session).error == "effect failed", "Effect failure was not visible");
     session.destroy(); failure.destroy();
-    check(!advance(session) && !choose(session, 1) && !cancel(session), "Stale session accepted a command");
+    check(!session.trait<Session>(), "Destroyed session still exposed a runner");
 }
 
 void repeated_messages() {
     const auto definition = interaction("repeat", {line("again", "Again"), line("again-2", "Again")});
-    const auto session = start_interaction(definition);
+    const auto session = definition.trait<Interaction>().value().start();
     auto revision = state(session).revision;
     int deliveries = 0;
     session.observe<InteractionState>([&](const iroha::StateEvent<InteractionState>& event) {
@@ -233,27 +236,27 @@ void repeated_messages() {
         revision = event.data->current->revision;
         ++deliveries;
     });
-    check(advance(session) && deliveries == 1, "Repeated identical line did not notify observers");
+    check(runner(session).advance() && deliveries == 1, "Repeated identical line did not notify observers");
     text(session, "Again");
-    check(advance(session) && deliveries == 2, "Completion was not observable");
+    check(runner(session).advance() && deliveries == 2, "Completion was not observable");
     session.destroy();
     definition.destroy();
 }
 
 void interrupted_selection() {
     auto definition = interaction("interrupted", {choice("select", "Select", {line("unexpected", "Unexpected")})});
-    auto session = start_interaction(definition);
+    auto session = definition.trait<Interaction>().value().start();
     const auto id = state(session).choices.front().id;
     session.listen<ChoiceSelected>([](const iroha::Event<ChoiceSelected>&) {
         throw std::runtime_error("Observer interrupted delivery");
     });
     try {
-        (void)choose(session, id);
+        (void)runner(session).choose(id);
         throw std::logic_error("Observer exception was swallowed");
     } catch (const std::runtime_error& error) {
         check(std::string{error.what()} == "Observer interrupted delivery", "Wrong observer failure");
     }
-    check(!choose(session, id) && !refresh_choices(session) && cancel(session),
+    check(!runner(session).choose(id) && !runner(session).refresh_choices() && runner(session).cancel(),
         "An interrupted selection could be replayed or could not be cancelled");
     session.destroy(); definition.destroy();
 }
@@ -266,11 +269,11 @@ void localization_scope() {
         say("intro").fallback("Hello, {$name}!").bind("name", "Ada"),
         choice("ask").bind("count", 3),
     });
-    const auto session = start_interaction(definition);
+    const auto session = definition.trait<Interaction>().value().start();
     const auto& intro = state(session).message->text;
     check(intro.source() == "interactions.camp.discovery.intro" && !intro.is_literal()
         && iroha::resolve_text(intro).value.find("Ada") != std::string::npos, "Scoped fallback was not bound");
-    check(advance(session), "Cannot advance localized introduction");
+    check(runner(session).advance(), "Cannot advance localized introduction");
     const auto& ask = state(session).choices.front().message.text;
     auto catalogs = std::make_shared<iroha::Catalogs>();
     catalogs->add_catalog_yaml("locale: en\nmessages: {interactions.camp.discovery.ask: 'Ask {$count} times'}\n");
@@ -280,7 +283,7 @@ void localization_scope() {
         && resolved.value.find('3') != std::string::npos,
         "Catalog-only choice did not retain its bindings");
     const auto custom = interaction("camp", {say("intro")}, {.localization_scope = "custom"});
-    const auto custom_session = start_interaction(custom);
+    const auto custom_session = custom.trait<Interaction>().value().start();
     check(state(custom_session).message->text.source() == "custom.intro", "Scope override was ignored");
     custom_session.destroy(); custom.destroy(); session.destroy(); definition.destroy();
 }

@@ -1112,7 +1112,7 @@ struct NavigationSlot : detail::RequiredComponent {
     iroha::Behavior<std::optional<Component>(const iroha::HistoryEntry&)> resolve;
 
     [[nodiscard]] Component fallback() const {
-        if (!history.component<iroha::History>()) throw std::invalid_argument("NavigationSlot requires a History");
+        if (!history.trait<iroha::History>()) throw std::invalid_argument("NavigationSlot requires a History");
         if (resolve && !routes.empty()) throw std::invalid_argument("NavigationSlot requires either routes or a resolver");
         return Slot{}.watch(history, WholeState<iroha::HistoryState>{},
             [routes = routes, resolve = resolve](Slot& slot, const StateUpdate<iroha::HistoryState>& event) {

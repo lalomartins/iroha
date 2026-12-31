@@ -272,17 +272,6 @@ struct InteractionFinished {
     Status status;
 };
 
-struct InteractionSession {
-    iroha::Behavior<bool(const iroha::Component&)> advance;
-    iroha::Behavior<bool(const iroha::Component&, ChoiceId)> choose;
-    iroha::Behavior<bool(const iroha::Component&)> refresh_choices;
-    iroha::Behavior<bool(const iroha::Component&)> cancel;
-    iroha::Behavior<InteractionState(const iroha::Component&)> inspect;
-    iroha::Behavior<Status(const iroha::Component&)> status;
-    iroha::Behavior<std::optional<Message>(const iroha::Component&)> message;
-    iroha::Behavior<std::vector<Choice>(const iroha::Component&)> choices;
-};
-
 struct Session : iroha::Trait<Session> {
     bool advance() const { return call<&Session::advance>(); }
     bool choose(ChoiceId choice) const { return call<&Session::choose>(choice); }
@@ -302,6 +291,18 @@ struct Session : iroha::Trait<Session> {
 }
 
 namespace parlay::detail {
+
+struct SessionComponent {
+    iroha::Behavior<bool(const iroha::Component&)> advance;
+    iroha::Behavior<bool(const iroha::Component&, ChoiceId)> choose;
+    iroha::Behavior<bool(const iroha::Component&)> refresh_choices;
+    iroha::Behavior<bool(const iroha::Component&)> cancel;
+    iroha::Behavior<InteractionState(const iroha::Component&)> inspect;
+    iroha::Behavior<Status(const iroha::Component&)> status;
+    iroha::Behavior<std::optional<Message>(const iroha::Component&)> message;
+    iroha::Behavior<std::vector<Choice>(const iroha::Component&)> choices;
+};
+
 
 using Position = std::size_t;
 constexpr auto finished = std::numeric_limits<Position>::max();
@@ -404,7 +405,7 @@ struct Runtime {
 };
 
 [[nodiscard]] bool active(const Execution& run) {
-    const auto* component = run.session.component<InteractionSession>();
+    const auto* component = run.session.component<SessionComponent>();
     return component && component->get<Runtime>()->execution.get() == &run;
 }
 
@@ -638,7 +639,7 @@ bool cancel(const iroha::Component& self) {
 }
 
 void register_session_type() {
-    iroha::define(iroha::ComponentDefinition<InteractionSession>{
+    iroha::define(iroha::ComponentDefinition<SessionComponent>{
         .behaviors = {
             .advance = advance,
             .choose = choose,
@@ -652,14 +653,14 @@ void register_session_type() {
         .shared = {iroha::require_payload<Participants>(), iroha::require_payload<InteractionState>()},
         .owned = {iroha::require_payload<Runtime>()},
         .implements = {iroha::implement<Session>()
-            .bind<&Session::advance, &InteractionSession::advance>()
-            .bind<&Session::choose, &InteractionSession::choose>()
-            .bind<&Session::refresh_choices, &InteractionSession::refresh_choices>()
-            .bind<&Session::cancel, &InteractionSession::cancel>()
-            .bind<&Session::inspect, &InteractionSession::inspect>()
-            .bind<&Session::get_status, &InteractionSession::status>()
-            .bind<&Session::get_message, &InteractionSession::message>()
-            .bind<&Session::get_choices, &InteractionSession::choices>()},
+            .bind<&Session::advance, &SessionComponent::advance>()
+            .bind<&Session::choose, &SessionComponent::choose>()
+            .bind<&Session::refresh_choices, &SessionComponent::refresh_choices>()
+            .bind<&Session::cancel, &SessionComponent::cancel>()
+            .bind<&Session::inspect, &SessionComponent::inspect>()
+            .bind<&Session::get_status, &SessionComponent::status>()
+            .bind<&Session::get_message, &SessionComponent::message>()
+            .bind<&Session::get_choices, &SessionComponent::choices>()},
     });
 }
 
@@ -667,17 +668,10 @@ void register_session_type() {
 
 export namespace parlay {
 
-struct InteractionDefinition {
-    const std::string name;
-    const std::optional<std::string> category;
-    const std::shared_ptr<const detail::Program> program;
-
-    [[nodiscard]] const std::vector<Node>& steps() const { return program->source; }
-};
-
 struct Interaction : iroha::Trait<Interaction> {
     [[nodiscard]] std::string get_name() const { return call<&Interaction::get_name>(); }
     [[nodiscard]] std::optional<std::string> get_category() const { return call<&Interaction::get_category>(); }
+    [[nodiscard]] std::vector<Node> steps() const { return call<&Interaction::steps>(); }
     [[nodiscard]] Entity start(Participants participants = {}) const {
         return call<&Interaction::start>(std::move(participants));
     }
@@ -686,30 +680,68 @@ struct Interaction : iroha::Trait<Interaction> {
     iroha::Property<std::optional<std::string>, &Interaction::get_category> category{*this};
 };
 
-[[nodiscard]] Entity start_interaction(Entity definition, Participants participants = {});
-
 }
 
 namespace parlay::detail {
 
+struct InteractionDefinition {
+    const std::string name;
+    const std::optional<std::string> category;
+    const std::shared_ptr<const detail::Program> program;
+};
+
 struct DefinitionComponent {
     iroha::Behavior<std::string(const iroha::Component&)> name;
     iroha::Behavior<std::optional<std::string>(const iroha::Component&)> category;
+    iroha::Behavior<std::vector<Node>(const iroha::Component&)> steps;
     iroha::Behavior<Entity(const iroha::Component&, Participants)> start;
 };
+
+Entity start_session(const iroha::Component& self, Participants participants) {
+    auto program = self.get<InteractionDefinition>()->program;
+    if (!participants.world) participants.world = participants.player.world();
+    if (!participants.world) participants.world = participants.npc.world();
+    auto session = Entity::create(participants.world);
+    try {
+        session.add(std::move(participants));
+        auto& component = session.add<SessionComponent>();
+        auto run = std::make_shared<detail::Execution>();
+        run->session = session;
+        run->program = std::move(program);
+        run->cursor = run->program->entry;
+        run->view.definition = self.entity();
+        *session.get<InteractionState>() = run->view;
+        component.get<detail::Runtime>()->execution = run;
+        // Presentation consumers may subscribe before any later advance.
+        detail::begin(run, [](const std::shared_ptr<detail::Execution>& current) {
+            if (current->program->options.setup) {
+                auto ctx = detail::context(*current);
+                current->program->options.setup(ctx);
+                if (detail::active(*current)) detail::schedule(current, detail::run_until_boundary);
+            } else {
+                detail::run_until_boundary(current);
+            }
+        });
+        return session;
+    } catch (...) {
+        session.destroy();
+        throw;
+    }
+}
 
 void register_definition_type() {
     iroha::define(iroha::ComponentDefinition<DefinitionComponent>{
         .behaviors = {
-            .name = [](const iroha::Component& self) { return self.shared<InteractionDefinition>()->name; },
-            .category = [](const iroha::Component& self) { return self.shared<InteractionDefinition>()->category; },
-            .start = [](const iroha::Component& self, Participants participants) {
-                return start_interaction(self.entity(), std::move(participants));
-            },
+            .name = [](const iroha::Component& self) { return self.get<InteractionDefinition>()->name; },
+            .category = [](const iroha::Component& self) { return self.get<InteractionDefinition>()->category; },
+            .steps = [](const iroha::Component& self) { return self.get<InteractionDefinition>()->program->source; },
+            .start = start_session,
         },
+        .owned = {iroha::require_payload<InteractionDefinition>()},
         .implements = {iroha::implement<Interaction>()
             .bind<&Interaction::get_name, &DefinitionComponent::name>()
             .bind<&Interaction::get_category, &DefinitionComponent::category>()
+            .bind<&Interaction::steps, &DefinitionComponent::steps>()
             .bind<&Interaction::start, &DefinitionComponent::start>()},
     });
 }
@@ -738,68 +770,14 @@ void init_module() {
     iroha::initialize_module<&init_module>();
     auto definition = Entity::create();
     try {
-        definition.add(InteractionDefinition{std::move(name), program->options.category, program});
-        definition.add<detail::DefinitionComponent>();
+        definition.add<detail::DefinitionComponent>(iroha::owned(detail::InteractionDefinition{
+            std::move(name), program->options.category, std::move(program)
+        }));
         return definition;
     } catch (...) {
         definition.destroy();
         throw;
     }
-}
-
-[[nodiscard]] Entity start_interaction(Entity definition, Participants participants) {
-    const auto* data = definition.get<InteractionDefinition>();
-    if (!data || !data->program) throw std::invalid_argument("Entity is not an interaction definition");
-    auto program = data->program;
-    if (!participants.world) participants.world = participants.player.world();
-    if (!participants.world) participants.world = participants.npc.world();
-    iroha::initialize_module<&init_module>();
-    auto session = Entity::create(participants.world);
-    try {
-        session.add(std::move(participants));
-        auto& component = session.add<InteractionSession>();
-        auto run = std::make_shared<detail::Execution>();
-        run->session = session;
-        run->program = std::move(program);
-        run->cursor = run->program->entry;
-        run->view.definition = definition;
-        *session.get<InteractionState>() = run->view;
-        component.get<detail::Runtime>()->execution = run;
-        // Presentation consumers may subscribe before any later advance.
-        detail::begin(run, [](const std::shared_ptr<detail::Execution>& current) {
-            if (current->program->options.setup) {
-                auto ctx = detail::context(*current);
-                current->program->options.setup(ctx);
-                if (detail::active(*current)) detail::schedule(current, detail::run_until_boundary);
-            } else {
-                detail::run_until_boundary(current);
-            }
-        });
-        return session;
-    } catch (...) {
-        session.destroy();
-        throw;
-    }
-}
-
-[[nodiscard]] bool advance(Entity session) {
-    const auto run = session.trait<Session>();
-    return run && run->advance();
-}
-
-[[nodiscard]] bool choose(Entity session, ChoiceId choice) {
-    const auto run = session.trait<Session>();
-    return run && run->choose(choice);
-}
-
-[[nodiscard]] bool refresh_choices(Entity session) {
-    const auto run = session.trait<Session>();
-    return run && run->refresh_choices();
-}
-
-[[nodiscard]] bool cancel(Entity session) {
-    const auto run = session.trait<Session>();
-    return run && run->cancel();
 }
 
 }

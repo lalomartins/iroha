@@ -569,7 +569,7 @@ void verify_tabs() {
 void verify_navigation_slot() {
     const auto history = iroha::Entity::create();
     const auto item = iroha::Entity::create();
-    history.add<iroha::History>();
+    (void)iroha::History::attach(history);
     iroha::push_history(history, {"home"});
     const auto mapped = Component{NavigationSlot{.history = history, .routes = {
         {"home", SimpleText{.node_id = "home"}}, {"details", SimpleText{.node_id = "details"}}

@@ -747,11 +747,11 @@ void factories() {
 void world_clock_time_and_tickers() {
     using namespace std::chrono;
     Entity clock = create_entity();
-    auto& component = create_component<WorldClock>(clock);
-    const auto access = clock.trait<Clock>();
+    (void)WorldClock::attach(clock);
+    const auto access = clock.trait<WorldClock>();
     check(access && access->elapsed.get() == WorldTime::zero() && !access->paused,
         "Clock Trait did not expose initial state");
-    check(component.get<WorldClockState>() && now(clock) == WorldTime::zero()
+    check(now(clock) == WorldTime::zero()
         && !timestamp(clock), "WorldClock did not start at zero");
     const auto epoch = sys_days{year{772} / March / 27} + hours{9};
     access->epoch = WorldTimestamp{epoch};
@@ -837,7 +837,7 @@ void releasable_tickers() {
 void world_clock_alarms_and_ordering() {
     using namespace std::chrono;
     Entity clock = create_entity();
-    create_component<WorldClock>(clock);
+    (void)WorldClock::attach(clock);
     create_payload<ObservableState>(clock);
     struct StateReaction {};
     int reactions = 0;
@@ -889,7 +889,7 @@ void world_clock_alarms_and_ordering() {
 void world_clock_lifecycle() {
     using namespace std::chrono;
     Entity clock = create_entity();
-    create_component<WorldClock>(clock);
+    (void)WorldClock::attach(clock);
     int ticks = 0;
     auto old_id = ticker(clock, seconds{1}, [&](const Event<Tick>&) {
         ++ticks;
@@ -916,11 +916,11 @@ void world_clock_lifecycle() {
     expect_throw<std::invalid_argument>([&] { timer(clock, seconds{-1}, [] {}); });
     expect_throw<std::logic_error>([&] { alarm(clock, WorldTimestamp{}, [] {}); });
 
-    timer(clock, seconds{1}, [&] { destroy_component<WorldClock>(clock); });
+    timer(clock, seconds{1}, [&] { WorldClock::detach(clock); });
     advance_clock(clock, seconds{10});
-    check(!find_component<WorldClock>(clock) && get<Observers>(clock)->entries.empty(),
+    check(!clock.trait<WorldClock>() && get<Observers>(clock)->entries.empty(),
         "Destroying WorldClock in a callback retained its ticker subscriptions");
-    create_component<WorldClock>(clock);
+    (void)WorldClock::attach(clock);
     int new_ticks = 0;
     auto new_id = ticker(clock, seconds{1}, [&](const Event<Tick>&) { ++new_ticks; });
     advance_clock(clock, seconds{1});
@@ -934,8 +934,8 @@ void independent_world_clocks() {
     Entity first = create_entity();
     Entity second = create_entity();
     set_parent(second, first);
-    create_component<WorldClock>(first);
-    create_component<WorldClock>(second);
+    (void)WorldClock::attach(first);
+    (void)WorldClock::attach(second);
     set_time_scale(second, 3);
 
     int first_ticks = 0;
@@ -976,13 +976,13 @@ void worlds() {
     auto epoch = WorldTimestamp{sys_days{year{772} / March / 27}};
     auto parent = World::create();
     auto world = World::create({.epoch = epoch, .time_scale = 2.0, .paused = true});
-    auto* world_component = find_component<World>(world);
-    auto* clock_component = find_component<WorldClock>(world);
-    check(world_component && !world_component->id() && clock_component,
+    const auto world_role = world.trait<World>();
+    const auto clock = world.trait<WorldClock>();
+    check(world_role && world_role->entity() == world && clock,
         "World::create did not create the World and its clock");
-    check(timestamp(*world_component) == epoch && now(*world_component) == WorldTime::zero()
-        && clock_component->get<WorldClockState>()->time_scale == 2.0
-        && clock_component->get<WorldClockState>()->paused, "World::create did not configure clock state");
+    check(clock->timestamp.get() == epoch && clock->elapsed.get() == WorldTime::zero()
+        && clock->time_scale.get() == 2.0
+        && clock->paused.get(), "World::create did not configure clock state");
 
     set_parent(world, parent);
     check(get<Parent>(world)->entity == parent, "World could not have another World as parent");
@@ -1007,7 +1007,7 @@ void worlds() {
     component_behaviors<WorldActor>().schedule(actor_component);
     int world_ticks = 0;
     ticker(actor_component.world(), minutes{5}, [&](const Event<Tick>&) { ++world_ticks; });
-    advance_clock(*world_component, minutes{5});
+    clock->advance(minutes{5});
     check(now(world) == WorldTime::zero() && get<ActorState>(actor)->alarms == 0,
         "Factory's paused clock advanced");
     set_paused(actor_component.world(), false);
@@ -1017,8 +1017,10 @@ void worlds() {
 
     Entity unrelated = create_entity();
     actor_component.set_world(unrelated);
-    check(get<WorldRef>(actor)->entity == unrelated && actor_component.world() == Entity::None,
+    check(actor_component.world() == Entity::None,
         "World link rejected an ordinary entity or resolved it as a World");
+    World::factory.apply(unrelated, {});
+    check(actor_component.world() == unrelated, "World lookup did not recognize a newly installed World Trait");
     destroy_entity(unrelated);
     check(actor_component.world() == Entity::None, "Stale World link did not resolve to null");
     actor.set_world(world);
@@ -1036,10 +1038,10 @@ void worlds() {
     Entity existing = create_entity();
     create_payload<Standalone>(existing);
     expect_throw<std::invalid_argument>([&] { World::factory.apply(existing, {.time_scale = -1}); });
-    check(!find_component<World>(existing) && !find_component<WorldClock>(existing),
+    check(!existing.trait<World>() && !existing.trait<WorldClock>(),
         "Invalid World configuration partially populated existing entity");
     check(World::factory.apply(existing, {.time_scale = 3}) == existing && get<Standalone>(existing)
-        && find_component<World>(existing) && find_component<WorldClock>(existing),
+        && existing.trait<World>() && existing.trait<WorldClock>(),
         "World factory application lost existing identity or payload");
     destroy_entity(existing);
 }
@@ -1124,14 +1126,14 @@ void entity_registries() {
     auto world = World::create();
     auto other_world = World::create();
     auto player = Entity::create(world);
-    check(world.component<EntityRegistry>() && other_world.component<EntityRegistry>(),
+    check(world.trait<EntityRegistry>() && other_world.trait<EntityRegistry>(),
         "World factory omitted the EntityRegistry");
     check(find_entity(world, "player") == Entity::None, "Empty registry returned an entity");
     check(player.is_alive() && player.world() == world && !player.get<Parent>(),
         "Entity creation did not establish the World reference independently of hierarchy");
 
-    const auto registry = world.trait<NamedEntities>();
-    check(registry.has_value(), "World factory omitted the NamedEntities Trait");
+    const auto registry = world.trait<EntityRegistry>();
+    check(registry.has_value(), "World factory omitted the EntityRegistry Trait");
     registry->insert("player", player);
     auto other_player = Entity::create_named(other_world, "player");
     check(other_player.is_alive() && other_player.world() == other_world,
@@ -1161,11 +1163,11 @@ void entity_registries() {
     expect_throw<std::invalid_argument>([&] { register_entity(replacement, "player", other_player); });
     expect_throw<std::invalid_argument>([&] { (void)Entity::create_named(replacement, "player"); });
     expect_throw<std::invalid_argument>([] { (void)Entity::create_named(Entity::None, "player"); });
-    replacement.add<EntityRegistry>();
+    (void)EntityRegistry::attach(replacement);
     register_entity(replacement, "player", other_player);
     check(find_entity(replacement, "player") == other_player, "Standalone registry lookup failed");
-    replacement.remove<EntityRegistry>();
-    replacement.add<EntityRegistry>();
+    EntityRegistry::detach(replacement);
+    (void)EntityRegistry::attach(replacement);
     check(find_entity(replacement, "player") == Entity::None, "Recreated registry retained owned entries");
 
     world.destroy();
@@ -1239,20 +1241,20 @@ void clone_templates() {
 void verify_history() {
     const auto history = Entity::create();
     const auto target = Entity::create();
-    history.add<History>();
-    const auto access = history.trait<HistoryAccess>();
-    check(access.has_value(), "History did not expose its Trait");
+    const auto access = history.trait<History>();
+    check(!access, "Entity unexpectedly started with History");
+    const auto attached = History::attach(history);
     int changes = 0;
     history.observe<HistoryState>([&](const StateEvent<HistoryState>& event) {
         check(event.data->current->entries == inspect_history(history).entries, "History event is not committed");
         ++changes;
     });
     pop_history(history);
-    check(!history.component<History>()->call<&History::inspect>().current() && changes == 0, "Empty history changed");
-    access->replace({"home"});
-    access->push({"details", target});
-    check(access->current.get() == HistoryEntry{"details", target} &&
-        access->state.get() == inspect_history(history), "History push lost entry");
+    check(!attached.current.get() && changes == 0, "Empty history changed");
+    attached.replace({"home"});
+    attached.push({"details", target});
+    check(attached.current.get() == HistoryEntry{"details", target} &&
+        attached.state.get() == inspect_history(history), "History push lost entry");
     replace_history(history, {"details", target});
     replace_history(history, {"other"});
     check(inspect_history(history).entries.size() == 2, "Replace changed depth");
@@ -1260,6 +1262,9 @@ void verify_history() {
     check(inspect_history(history).current() == HistoryEntry{"home"}, "Pop did not restore previous entry");
     pop_history(history);
     check(!inspect_history(history).current() && changes == 5, "History emitted incorrect changes");
+    check(History::detach(history) && !attached.is_alive() && history.get<HistoryState>(),
+        "Detaching History retained its provider or erased its shared history");
+    check(History::attach(history).is_alive() && !attached.is_alive(), "History reused a detached provider");
     history.destroy();
     check(target.is_alive(), "History owned its referenced entity");
     target.destroy();

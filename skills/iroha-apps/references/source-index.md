@@ -17,7 +17,7 @@ For `Text`, MF2 catalogs, or locale configuration, start with `docs/LOCALIZATION
 | Clockwork composition examples | `clockwork/src/demo/counter.cppm`, `clockwork/src/demo/gallery.cppm`, `clockwork/tests/composition.cpp` | Counter context and Slot, gallery control recipes, projected state, event routing, `verify_navigation_slot` |
 | Qt host and realization | `clockwork-qt/src/qt.cppm`, `clockwork-qt/src/qt.cpp` | `Host`, `render_content`, `render_wrapper`, `render_tabs`, input router |
 | Qt runnable example and interaction tests | `clockwork-qt/demo/main.cpp`, `clockwork-qt/tests/interaction.cpp` | Host lifetime, mounting, actual input and rendering checks |
-| Parlay authoring and execution | `parlay/src/parlay.cppm`, `docs/PARLAY.md` | `Node`, `Participants`, `Context`, `InteractionState`, `interaction`, `start_interaction`, `choose` |
+| Parlay authoring and execution | `parlay/src/parlay.cppm`, `docs/PARLAY.md` | `Interaction`, `Session`, `Node`, `Participants`, `Context`, `InteractionState`, `interaction` |
 | Parlay examples and edge cases | `parlay/demo/main.cpp`, `parlay/tests/execution.cpp` | CLI presenter, example selector, branches, queued effects, stale choices, independent sessions |
 | SDK and target wiring | `publish-local.ps1`, `build-rules/sdk-packages.lua`, root and per-library `xmake.lua`, `docs/TOOLCHAIN.md` | `iroha-sdk`, install paths, packages, module scanning and toolchain |
 | Architecture and UI design boundaries | `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/CLOCKWORK.md` | Entity semantics, presentation separation, scope and deferred work |
