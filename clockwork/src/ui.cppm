@@ -22,6 +22,8 @@ export import iroha;
 
 export namespace clockwork::ui {
 
+void init_module() {}
+
 template <typename T>
 struct WholeState {};
 

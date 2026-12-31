@@ -4,3 +4,8 @@ rule("aleph")
     on_load("build.load")
     on_prepare_files("build.prepare")
 rule_end()
+
+rule("aleph.app")
+    on_load("app.load")
+    before_prepare("app.prepare")
+rule_end()

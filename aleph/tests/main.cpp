@@ -7,6 +7,7 @@
 #include <vector>
 
 import aleph;
+import app.generated;
 import iroha;
 import objects;
 import aleph.smoke;
@@ -35,35 +36,13 @@ static_assert(std::is_same_v<decltype(&Qualification::qualify),
     objects::Name (Qualification::*)(aleph::objects::Name) const>);
 
 int main() {
-    define(EntryComp::definition({
-        .Entry = {
-            .get_name = [](const Component& self) { return Text{TextLiteral{self.shared<objects::Name>()->value}}; },
-            .get_content = [](const Component& self) { return self.get<EntryContent>()->content; },
-            .get_unlocked = [](const Component& self) { return self.get<EntryContent>()->unlocked; },
-            .set_unlocked = [](const Component& self, bool value) { self.get<EntryContent>()->unlocked = value; },
-            .get_tree_path = [](const Component& self) -> const std::vector<std::string>& {
-                return self.get<EntryContent>()->tree_path;
-            },
-            .replace_path = [](const Component& self, std::span<const std::string> values) {
-                self.get<EntryContent>()->tree_path.assign(values.begin(), values.end());
-            },
-            .some_method = [](const Component& self, Text value, std::string expected) {
-                return self.get<EntryContent>()->unlocked && value.source() == expected;
-            },
-            .other_method = [](const Component& self) { ++self.get<EntryContent>()->calls; },
-        },
-        .Counts = {
-            .get_count = [](const Component& self) { return self.get<EntryContent>()->calls; },
-            .score = [](const Component&, float base, double scale) { return base * scale; },
-            .copy_from = [](const Component&, Entity source) { return std::int64_t{source.value()}; },
-        },
-        .Tagged = {
-            .get_tag = [](const Component& self) { return self.shared<objects::Name>()->value; },
-        },
-        .additional_method = [](const Component& self) { return self.get<EntryContent>()->stats.score; },
-    }, [](const Component& self) {
-        self.get<EntryContent>()->counts.emplace("initial", 1);
-    }));
+    if (find_component_definition<EntryComp>() || is_payload_registered<EntryContent>()) return 1;
+    init_iroha();
+    init_iroha();
+
+    const auto catalog = Entity::create();
+    if (catalog.add<objects::Catalog>().get<objects::Stamp>()->visits != 1) return 1;
+    catalog.destroy();
 
     const auto entity = Entity::create();
     const auto& component = entity.add<EntryComp>();

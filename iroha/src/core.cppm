@@ -8,6 +8,7 @@ module;
 #include <concepts>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -338,6 +339,26 @@ public:
 
 template <typename T>
 [[nodiscard]] TraitBuilder<T> implement() { return {}; }
+
+template <typename C>
+void implement(typename C::Implementation implementation) {
+    C::aleph_install(std::move(implementation));
+}
+
+// Keep initialization local to the caller's explicit startup sequence. A failed
+// entry point cannot safely repeat registration work that it already performed.
+template <auto Entry>
+void initialize_module() {
+    static const auto failure = []() -> std::exception_ptr {
+        try {
+            Entry();
+            return {};
+        } catch (...) {
+            return std::current_exception();
+        }
+    }();
+    if (failure) std::rethrow_exception(failure);
+}
 
 template <typename T>
 std::optional<T> Entity::trait() const {
@@ -1083,7 +1104,10 @@ ObserverId add_observer(Entity entity, std::type_index type, Observers::Handler 
 
 export namespace iroha {
 
+void init_module();
+
 Entity create_entity() {
+    init_module();
     return detail::handles.allocate();
 }
 
@@ -1133,6 +1157,7 @@ void register_payload() {
 
 template <typename T>
 bool is_payload_registered() {
+    init_module();
     return detail::is_payload_registered(typeid(T));
 }
 
@@ -1162,6 +1187,7 @@ void define(ComponentDefinition<Contract> definition) {
 
 template <typename Contract>
 const ComponentDefinition<Contract>* find_component_definition() {
+    init_module();
     return static_cast<const ComponentDefinition<Contract>*>(
         detail::find_component_definition(typeid(Contract)));
 }
@@ -1964,7 +1990,7 @@ Entity World::create(WorldInit init) {
 
 namespace iroha::detail {
 
-const bool builtins_registered = [] {
+void register_builtins() {
     register_hierarchy();
     define(ComponentDefinition<Observable>{.shared = {require_payload<Observers>()}});
     define(ComponentDefinition<History>{
@@ -2063,7 +2089,14 @@ const bool builtins_registered = [] {
             .bind<&Clock::get_epoch, &WorldClock::epoch>()
             .bind<&Clock::subscribe_ticker, &WorldClock::ticker>()},
     });
-    return true;
-}();
+}
+
+}
+
+export namespace iroha {
+
+void init_module() {
+    initialize_module<&detail::register_builtins>();
+}
 
 }

@@ -64,7 +64,8 @@ end
 
 local function validate_members(trait, owner)
     local taken = {
-        call = true, entity = true, is_alive = true, AlephBehaviors = true, aleph_implementation = true,
+        call = true, entity = true, is_alive = true, AlephBehaviors = true, AlephImplementation = true,
+        aleph_implementation = true, aleph_unpack = true,
         [owner] = true
     }
     local function reserve(name, location)
@@ -220,8 +221,10 @@ function main(model)
         validate_members(trait, name)
         line("struct " .. name .. " : ::iroha::Trait<" .. owner .. "> {")
         local fields, bindings = {}, {}
+        local groups = {behaviors = {}, get = {}, set = {}}
+        local assignments = {}
 
-        local function behavior(result, method, parameters)
+        local function behavior(result, method, parameters, group, slot)
             local signature, arguments = {}, {}
             for _, parameter in ipairs(parameters) do
                 signature[#signature + 1] = cpp_type(parameter.type) .. " " ..
@@ -231,6 +234,9 @@ function main(model)
             local args = "(" .. table.concat(signature, ", ") .. ") const"
             line("    " .. result .. " " .. method .. args .. ";")
             fields[#fields + 1] = behavior_field(result, method, parameters)
+            local group_fields = groups[group]
+            group_fields[#group_fields + 1] = behavior_field(result, slot, parameters)
+            assignments[#assignments + 1] = "            ." .. method .. " = ::std::move(input." .. group .. "." .. slot .. "),"
             bindings[#bindings + 1] = "            .template bind<&" .. owner .. "::" .. method ..
                 ", Group, &AlephBehaviors::" .. method .. ">()"
             definitions[#definitions + 1] = "inline auto " .. name .. "::" .. method .. args .. " -> " .. result ..
@@ -240,15 +246,16 @@ function main(model)
 
         for _, member in ipairs(trait.members) do
             if member.kind == "method" then
-                behavior(cpp_type(member.result), member.name, member.parameters)
+                behavior(cpp_type(member.result), member.name, member.parameters, "behaviors", member.name)
             else
                 local getter = "get_" .. member.name
                 local value = cpp_type(member.type)
-                behavior(value, getter, {})
+                behavior(value, getter, {}, "get", member.name)
                 local binding = value .. ", &" .. owner .. "::" .. getter
                 if not member.readonly then
                     local setter = "set_" .. member.name
-                    behavior("void", setter, {{name = "value", type = member.type, location = member.location}})
+                    behavior("void", setter, {{name = "value", type = member.type, location = member.location}},
+                        "set", member.name)
                     binding = binding .. ", &" .. owner .. "::" .. setter
                 end
                 line("    ::iroha::Property<" .. binding .. "> " .. member.name .. "{*this};")
@@ -258,6 +265,23 @@ function main(model)
         line("    struct AlephBehaviors {")
         for _, field in ipairs(fields) do line("        " .. field) end
         line("    };")
+        line()
+        line("    struct AlephImplementation {")
+        for _, group in ipairs({"behaviors", "get", "set"}) do
+            if #groups[group] > 0 then
+                line("        struct {")
+                for _, field in ipairs(groups[group]) do line("            " .. field) end
+                line("        } " .. group .. ";")
+            end
+        end
+        line("    };")
+        line()
+        line("    static AlephBehaviors aleph_unpack(AlephImplementation " ..
+            (#assignments > 0 and "input" or "") .. ") {")
+        line("        return {")
+        for _, assignment in ipairs(assignments) do line(assignment) end
+        line("        };")
+        line("    }")
         line()
         line("    template <auto Group>")
         line("    static ::iroha::TraitImplementation aleph_implementation() {")
@@ -270,8 +294,10 @@ function main(model)
 
     for _, component in ipairs(components) do
         local name = component.name
-        local occupied = {definition = true, [name] = true}
+        local occupied = {Implementation = true, aleph_install = true, [name] = true}
+        local implementation_names = {behaviors = true, initializer = true}
         local implementations = {}
+        local groups, assignments = {}, {}
         local function field_name(field, location)
             cpp_identifier(field, location)
             if occupied[field] then fail(location, "C++ Component member name collision for '" .. field .. "'") end
@@ -287,20 +313,37 @@ function main(model)
             end
             local base = implementation.type.parts[#implementation.type.parts]
             local group, suffix = base, 2
-            while occupied[group] do
+            while occupied[group] or implementation_names[group] do
                 group = base .. "_" .. suffix
                 suffix = suffix + 1
             end
             occupied[group] = true
             line("    " .. trait .. "::AlephBehaviors " .. group .. ";")
+            groups[#groups + 1] = "        " .. trait .. "::AlephImplementation " .. group .. ";"
+            assignments[#assignments + 1] = "            ." .. group .. " = " .. trait ..
+                "::aleph_unpack(::std::move(input." .. group .. ")),"
             implementations[#implementations + 1] = trait .. "::aleph_implementation<&" .. name .. "::" .. group .. ">()"
         end
+        local extra = {}
         for _, method in ipairs(component.members) do
-            line("    " .. behavior_field(cpp_type(method.result), method.name, method.parameters))
+            local field = behavior_field(cpp_type(method.result), method.name, method.parameters)
+            line("    " .. field)
+            extra[#extra + 1] = "            " .. field
+            assignments[#assignments + 1] = "            ." .. method.name ..
+                " = ::std::move(input.behaviors." .. method.name .. "),"
         end
         line()
-        line("    static ::iroha::ComponentDefinition<" .. name .. "> definition(" .. name .. " behaviors,")
-        line("        ::iroha::Behavior<void(const ::iroha::Component&)> initializer = {});")
+        line("    struct Implementation {")
+        for _, group in ipairs(groups) do line(group) end
+        if #extra > 0 then
+            line("        struct {")
+            for _, field in ipairs(extra) do line(field) end
+            line("        } behaviors;")
+        end
+        line("        ::iroha::Behavior<void(const ::iroha::Component&)> initializer;")
+        line("    };")
+        line()
+        line("    static void aleph_install(Implementation input);")
         line("};")
         line()
         local shared, owned = {}, {}
@@ -309,15 +352,14 @@ function main(model)
             group[#group + 1] = "::iroha::require_payload<" .. cpp_type(requirement.type, true) .. ">()"
         end
         definitions[#definitions + 1] = table.concat({
-            "inline auto " .. name .. "::definition(" .. name .. " behaviors,",
-            "    ::iroha::Behavior<void(const ::iroha::Component&)> initializer) -> ::iroha::ComponentDefinition<" .. name .. "> {",
-            "    return {",
-            "        .behaviors = ::std::move(behaviors),",
+            "inline void " .. name .. "::aleph_install(Implementation input) {",
+            "    ::iroha::define(::iroha::ComponentDefinition<" .. name .. ">{",
+            "        .behaviors = {\n" .. table.concat(assignments, "\n") .. "\n        },",
             "        .shared = {" .. table.concat(shared, ", ") .. "},",
             "        .owned = {" .. table.concat(owned, ", ") .. "},",
-            "        .initializer = ::std::move(initializer),",
+            "        .initializer = ::std::move(input.initializer),",
             "        .implements = {" .. table.concat(implementations, ", ") .. "},",
-            "    };",
+            "    });",
             "}"
         }, "\n")
     end
@@ -325,6 +367,13 @@ function main(model)
         line(definition)
         line()
     end
+    -- Payload registration precedes installation of working Component definitions.
+    line("inline void aleph_register_types() {")
+    for _, payload in ipairs(payloads) do
+        line("    ::iroha::register_payload<" .. payload.name .. ">();")
+    end
+    line("}")
+    if #components > 0 then line("void implement_module();") end
     line("}")
     return table.concat(out, "\n") .. "\n"
 end

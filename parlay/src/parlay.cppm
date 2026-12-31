@@ -637,8 +637,7 @@ bool cancel(const iroha::Component& self) {
     });
 }
 
-void ensure_session_type() {
-    if (iroha::find_component_definition<InteractionSession>()) return;
+void register_session_type() {
     iroha::define(iroha::ComponentDefinition<InteractionSession>{
         .behaviors = {
             .advance = advance,
@@ -699,8 +698,7 @@ struct DefinitionComponent {
     iroha::Behavior<Entity(const iroha::Component&, Participants)> start;
 };
 
-void ensure_definition_type() {
-    if (iroha::find_component_definition<DefinitionComponent>()) return;
+void register_definition_type() {
     iroha::define(iroha::ComponentDefinition<DefinitionComponent>{
         .behaviors = {
             .name = [](const iroha::Component& self) { return self.shared<InteractionDefinition>()->name; },
@@ -720,6 +718,11 @@ void ensure_definition_type() {
 
 export namespace parlay {
 
+void init_module() {
+    detail::register_definition_type();
+    detail::register_session_type();
+}
+
 [[nodiscard]] Entity interaction(std::string name, std::initializer_list<Node> nodes, InteractionOptions options = {}) {
     if (name.empty()) throw std::invalid_argument("Interaction name cannot be empty");
     auto program = std::make_shared<detail::Program>();
@@ -732,7 +735,7 @@ export namespace parlay {
     detail::Compiler compiler(*program);
     program->entry = compiler.sequence(program->source, detail::finished);
     compiler.resolve_jumps();
-    detail::ensure_definition_type();
+    iroha::initialize_module<&init_module>();
     auto definition = Entity::create();
     try {
         definition.add(InteractionDefinition{std::move(name), program->options.category, program});
@@ -750,7 +753,7 @@ export namespace parlay {
     auto program = data->program;
     if (!participants.world) participants.world = participants.player.world();
     if (!participants.world) participants.world = participants.npc.world();
-    detail::ensure_session_type();
+    iroha::initialize_module<&init_module>();
     auto session = Entity::create(participants.world);
     try {
         session.add(std::move(participants));

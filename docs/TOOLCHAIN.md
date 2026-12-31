@@ -46,6 +46,8 @@ target_end()
 
 Xmake generates the partition under the target's generated-source directory during preparation. The module scanner and `xmake project -k compile_commands` use that generated `.cppm`. A normal build also creates the module binaries used by the compilation database.
 
+Add `add_rules("aleph.app", {namespace = "isekai"})` to the application target to generate `app.generated` in the same preparation stage. It collects Aleph files from the application and its Xmake target dependencies. See [application initialization](ALEPH.md#application-initialization) for the C++ entry point and module hooks.
+
 When switching build output directories, use a separate `XMAKE_CONFIGDIR` for each one. Xmake 3.1.2 can otherwise retain module paths from the previous directory in the compilation database.
 
 The transformer runs on the host using Xmake's Lua interpreter. To run it separately from a build, use `xmake lua aleph/rules/aleph/transform.lua input.aleph output.cppm`. In a published SDK, the script is `aleph/transform.lua`. The transformer has no dependency on the Iroha runtime or the target toolchain.

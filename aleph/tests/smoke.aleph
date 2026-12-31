@@ -1,5 +1,7 @@
 module aleph::smoke
 import objects
+import clockwork
+import parlay
 import iroha
 import objects
 

@@ -72,22 +72,36 @@ Payload fields accept string, Bool, integer, and real defaults. A field with a t
 
 Use `require` for shared Payloads and `own` for Component-owned Payloads. Requirements are persistent by default, and `persistent` spells out that default. `transient` is recorded in the compiler's semantic model. All three forms use ordinary CAT Payload storage today.
 
-A Component can implement multiple Traits, including generated Traits from imported modules. Supply C++ implementations in the aggregate passed to the generated `EntryComp::definition(...)`, then register it with `iroha::define`. Each Trait has a group named after its unqualified name. If that name is already used, the generator appends `_2`, `_3`, and so on. Additional Behaviors are direct members of the Component contract. The helper also accepts an optional CAT initializer as its second argument.
+A Component can implement multiple Traits, including generated Traits from imported modules. Call `iroha::implement<ComponentType>({...})` in the primary module's `implement_module()` hook. Each Trait has a group named after its unqualified name, with `behaviors`, `get`, and `set` groups where applicable. If a group name is already used, the generator appends `_2`, `_3`, and so on. The Component's own Behaviors go in the top-level `behaviors` group, alongside the optional `initializer`.
 
 ```cpp
-iroha::define(EntryComp::definition({
-    .Entry = {
-        .get_name = [](const iroha::Component& self) {
-            return iroha::Text{iroha::TextLiteral{self.shared<objects::Name>()->value}};
+void implement_module() {
+    iroha::implement<EntryComp>({
+        .Entry = {
+            .behaviors = {
+                .some_method = [](const iroha::Component&, const iroha::Text& foo) {
+                    return !foo.source().empty();
+                },
+                .other_method = [](const iroha::Component&) {},
+            },
+            .get = {
+                .name = [](const iroha::Component& self) {
+                    return iroha::Text{iroha::TextLiteral{self.shared<objects::Name>()->value}};
+                },
+                .content = [](const iroha::Component& self) { return self.get<EntryContent>()->content; },
+                .unlocked = [](const iroha::Component& self) { return self.get<EntryContent>()->unlocked; },
+            },
+            .set = {
+                .unlocked = [](const iroha::Component& self, bool value) {
+                    self.update<EntryContent>([value](EntryContent& content) { content.unlocked = value; });
+                },
+            },
         },
-        .get_content = [](const iroha::Component& self) { return self.get<EntryContent>()->content; },
-        .get_unlocked = [](const iroha::Component& self) { return self.get<EntryContent>()->unlocked; },
-        .set_unlocked = [](const iroha::Component& self, bool value) { self.get<EntryContent>()->unlocked = value; },
-        .some_method = [](const iroha::Component&, iroha::Text foo) { return !foo.source().empty(); },
-        .other_method = [](const iroha::Component&) {},
-    },
-    .additional_method = [](const iroha::Component&) { return 1.0f; },
-}));
+        .behaviors = {
+            .additional_method = [](const iroha::Component&) { return 1.0f; },
+        },
+    });
+}
 ```
 
 Behavior array parameters and results borrow contiguous storage. A getter can return a span or a reference to a vector stored in a Payload. Keep that storage alive and stable while callers use the view. Copy a span's elements before keeping them beyond a call or using them in queued work.
@@ -117,6 +131,21 @@ if (auto entry = entity.trait<Entry>()) {
 }
 ```
 
-The smoke test uses two Aleph modules and a C++ Behavior implementation. [Journal declarations](../aleph/tests/smoke.aleph), [imported declarations](../aleph/tests/objects.aleph), [Behavior implementations](../aleph/tests/main.cpp).
+## Application initialization
+
+Add `add_rules("aleph.app", {namespace = "isekai"})` to the application target. The generated `app.generated` module exports both `init_iroha()` and `isekai::init_iroha()`.
+
+```cpp
+import app.generated;
+
+int main() {
+    init_iroha();
+    // Application code.
+}
+```
+
+Initialization starts with Iroha and follows the top-level imports in the Aleph sources. Each generated top-level `init_module()` registers that group's Aleph Payload types and then calls the group's handwritten `implement_module()` hooks to install its Component definitions. Put each hook in the same namespace as its generated declaration. A native imported library exports `init_module()` in its top-level namespace and can use `iroha::initialize_module<&child::init_module>()` to initialize its own child modules. The application handles dependencies between top-level modules. It runs successful initialization once and rethrows an initialization failure on later calls.
+
+Native Components continue to use `iroha::define(iroha::ComponentDefinition<C>{...})`. The smoke app exercises local Aleph and native SDK dependencies. [Journal declarations](../aleph/tests/smoke.aleph), [imported declarations](../aleph/tests/objects.aleph), [Behavior implementations](../aleph/tests/smoke.cppm), [application entry point](../aleph/tests/main.cpp).
 
 See [Xmake integration](TOOLCHAIN.md#aleph-module-partitions) for in-tree and SDK builds. Use `xmake lua aleph/tests/names.lua` and `xmake lua aleph/tests/payloads.lua` for resolver, semantic model, and diagnostic tests.
