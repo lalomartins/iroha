@@ -46,6 +46,8 @@ local function cpp_type(type_ref, payload, local_types)
         return payload and "::std::vector<" .. element .. ">" or "::std::span<const " .. element .. ">"
     elseif type_ref.kind == "optional" then
         return "::std::optional<" .. cpp_type(type_ref.value, payload, local_types) .. ">"
+    elseif type_ref.kind == "reference" then
+        return cpp_type(type_ref.value, payload, local_types)
     end
     local name = type_ref.parts[1]
     local builtin = not type_ref.absolute and builtin_types[name]
@@ -65,7 +67,7 @@ local function cpp_type(type_ref, payload, local_types)
     return result .. "<" .. table.concat(arguments, ", ") .. ">"
 end
 
-local function validate_members(trait, owner)
+local function validate_members(trait, owner, factories)
     local taken = {
         call = true, entity = true, is_alive = true, AlephBehaviors = true, AlephImplementation = true,
         aleph_implementation = true, aleph_unpack = true,
@@ -78,6 +80,7 @@ local function validate_members(trait, owner)
         taken[name] = true
     end
     for _, member in ipairs(trait.members) do reserve(member.name, member.location) end
+    for _, factory in ipairs(factories or {}) do reserve(factory.name, factory.location) end
     for _, member in ipairs(trait.members) do
         if member.kind == "property" then
             reserve("get_" .. member.name, member.location)
@@ -166,6 +169,22 @@ local function behavior_field(result, name, parameters, local_types)
     return "::iroha::Behavior<" .. result .. "(" .. table.concat(signature, ", ") .. ")> " .. name .. ";"
 end
 
+local function factory_type(factory, local_types)
+    local arguments = {}
+    for _, parameter in ipairs(factory.parameters) do
+        arguments[#arguments + 1] = cpp_type(parameter.type, false, local_types)
+    end
+    return "::iroha::Factory<" .. table.concat(arguments, ", ") .. ">"
+end
+
+local function factory_behavior(factory, local_types)
+    local signature = {"::iroha::Entity"}
+    for _, parameter in ipairs(factory.parameters) do
+        signature[#signature + 1] = cpp_type(parameter.type, false, local_types)
+    end
+    return "::iroha::Behavior<void(" .. table.concat(signature, ", ") .. ")>"
+end
+
 local function payload_order(payloads, namespace)
     local named, active, done, ordered = {}, {}, {}, {}
     for _, payload in ipairs(payloads) do
@@ -180,6 +199,7 @@ local function payload_order(payloads, namespace)
             dependency(type_ref.value)
             return
         end
+        if type_ref.kind == "reference" then return end
         local payload = named[cpp_name(type_ref)]
         if payload and (type_ref.absolute or not builtin_types[type_ref.parts[1]]) then
             visit(payload, type_ref.locations[1])
@@ -227,6 +247,7 @@ function main(model)
 
     line("export namespace " .. namespace .. " {")
     local payloads, traits, components, local_traits, local_types = {}, {}, {}, {}, {}
+    local component_by_name = {}
     local sections = {payload = payloads, trait = traits, component = components}
     for _, declaration in ipairs(model.declarations) do
         cpp_identifier(declaration.name, declaration.location)
@@ -236,6 +257,7 @@ function main(model)
         local section = sections[declaration.kind]
         section[#section + 1] = declaration
         if declaration.kind == "trait" then local_traits[declaration.name] = true end
+        if declaration.kind == "component" then component_by_name[declaration.name] = declaration end
         if declaration.kind ~= "component" then
             local_types[declaration.name] = "::" .. namespace .. "::" .. declaration.name
         end
@@ -257,7 +279,16 @@ function main(model)
     for _, trait in ipairs(traits) do
         local name = trait.name
         local owner = "::" .. namespace .. "::" .. name
-        validate_members(trait, name)
+        local paired_factories = {}
+        if trait.paired then
+            local component = component_by_name[name]
+            if component then
+                for _, member in ipairs(component.members) do
+                    if member.kind == "factory" then paired_factories[#paired_factories + 1] = member end
+                end
+            end
+        end
+        validate_members(trait, name, paired_factories)
         local base = trait.world_scoped and "WorldTrait" or "Trait"
         line("struct " .. name .. " : ::iroha::" .. base .. "<" .. owner .. "> {")
         if trait.paired then
@@ -305,6 +336,9 @@ function main(model)
                 line("    ::iroha::Property<" .. binding .. "> " .. member.name .. "{*this};")
             end
         end
+        for _, factory in ipairs(paired_factories) do
+            line("    static " .. factory_type(factory) .. " " .. factory.name .. ";")
+        end
         line()
         line("    struct AlephBehaviors {")
         for _, field in ipairs(fields) do line("        " .. field) end
@@ -344,7 +378,7 @@ function main(model)
         local occupied = {
             Implementation = true, aleph_install = true, aleph_component_contract = true, [class_name] = true
         }
-        local implementation_names = {behaviors = true, initializer = true}
+        local implementation_names = {behaviors = true, initializer = true, factories = true}
         local implementations = {}
         local groups, assignments = {}, {}
         local function field_name(field, location)
@@ -353,7 +387,18 @@ function main(model)
             occupied[field] = true
             return field
         end
-        for _, method in ipairs(component.members) do field_name(method.name, method.location) end
+        local methods, factories = {}, {}
+        for _, member in ipairs(component.members) do
+            if member.kind == "factory" then
+                factories[#factories + 1] = member
+            else
+                methods[#methods + 1] = member
+            end
+        end
+        for _, method in ipairs(methods) do field_name(method.name, method.location) end
+        if not component.paired then
+            for _, factory in ipairs(factories) do field_name(factory.name, factory.location) end
+        end
         line("struct " .. name .. " {")
         line("    using aleph_component_contract = void;")
         for _, implementation in ipairs(component.implements) do
@@ -374,8 +419,13 @@ function main(model)
                 "::aleph_unpack(::std::move(input." .. group .. ")),"
             implementations[#implementations + 1] = trait .. "::aleph_implementation<&" .. owner .. "::" .. group .. ">()"
         end
+        if not component.paired then
+            for _, factory in ipairs(factories) do
+                line("    static " .. factory_type(factory, scope_types) .. " " .. factory.name .. ";")
+            end
+        end
         local extra = {}
-        for _, method in ipairs(component.members) do
+        for _, method in ipairs(methods) do
             local field = behavior_field(cpp_type(method.result, false, scope_types), method.name, method.parameters,
                 scope_types)
             line("    " .. field)
@@ -391,6 +441,13 @@ function main(model)
             for _, field in ipairs(extra) do line(field) end
             line("        } behaviors;")
         end
+        if #factories > 0 then
+            line("        struct {")
+            for _, factory in ipairs(factories) do
+                line("            " .. factory_behavior(factory, scope_types) .. " " .. factory.name .. ";")
+            end
+            line("        } factories;")
+        end
         line("        ::iroha::Behavior<void(const ::iroha::Component&)> initializer;")
         line("    };")
         line()
@@ -402,7 +459,11 @@ function main(model)
             local group = requirement.owned and owned or shared
             group[#group + 1] = "::iroha::require_payload<" .. cpp_type(requirement.type, true, scope_types) .. ">()"
         end
-        definitions[#definitions + 1] = table.concat({
+        for _, factory in ipairs(factories) do
+            definitions[#definitions + 1] = "inline " .. factory_type(factory, scope_types) .. " " ..
+                component.name .. "::" .. factory.name .. ";"
+        end
+        local install = {
             "inline void " .. name .. "::aleph_install(Implementation input) {",
             "    ::iroha::define(::iroha::ComponentDefinition<" .. owner .. ">{",
             "        .behaviors = {\n" .. table.concat(assignments, "\n") .. "\n        },",
@@ -411,8 +472,13 @@ function main(model)
             "        .initializer = ::std::move(input.initializer),",
             "        .implements = {" .. table.concat(implementations, ", ") .. "},",
             "    });",
-            "}"
-        }, "\n")
+        }
+        for _, factory in ipairs(factories) do
+            install[#install + 1] = "    ::" .. namespace .. "::" .. component.name .. "::" .. factory.name ..
+                ".build = ::std::move(input.factories." .. factory.name .. ");"
+        end
+        install[#install + 1] = "}"
+        definitions[#definitions + 1] = table.concat(install, "\n")
     end
     for _, definition in ipairs(definitions) do
         line(definition)
@@ -427,6 +493,9 @@ function main(model)
             check_signature(type_ref.element)
             return
         elseif type_ref.kind == "optional" then
+            check_signature(type_ref.value)
+            return
+        elseif type_ref.kind == "reference" then
             check_signature(type_ref.value)
             return
         end

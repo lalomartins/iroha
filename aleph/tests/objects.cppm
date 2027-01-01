@@ -1,5 +1,6 @@
 module;
 
+#include <cstdint>
 #include <stdexcept>
 
 export module objects;
@@ -15,6 +16,11 @@ void implement_module() {
         throw std::logic_error("objects Payload registration was skipped");
     }
     iroha::implement<Catalog>({
+        .factories = {
+            .create = [](iroha::Entity self, std::int32_t visits) {
+                self.add<Catalog>(iroha::owned(Stamp{visits}));
+            },
+        },
         .initializer = [](const iroha::Component& self) { ++self.get<Stamp>()->visits; },
     });
 }

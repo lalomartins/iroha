@@ -31,6 +31,9 @@ void implement_module() {
                     return self.get<EntryContent>()->unlocked && value.source() == expected;
                 },
                 .other_method = [](const Component& self) { ++self.get<EntryContent>()->calls; },
+                .absorb = [](const Component& self, EntryContent content) {
+                    return self.get<EntryContent>()->unlocked == content.unlocked;
+                },
             },
             .get = {
                 .name = [](const Component& self) { return Text{TextLiteral{self.shared<::objects::Name>()->value}}; },
@@ -60,6 +63,13 @@ void implement_module() {
         },
         .behaviors = {
             .additional_method = [](const Component& self) { return self.get<EntryContent>()->stats.score; },
+        },
+        .factories = {
+            .create = [](Entity self, Entity parent, std::string name, EntryContent content) {
+                self.add<::objects::Name>(::objects::Name{std::move(name)});
+                self.set_parent(parent);
+                self.add<Entry::Component>(owned(std::move(content)));
+            },
         },
         .initializer = [](const Component& self) {
             self.get<EntryContent>()->counts.emplace("initial", 1);

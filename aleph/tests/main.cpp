@@ -44,6 +44,10 @@ static_assert(std::is_same_v<decltype(std::declval<Qualification>().mixed.get())
     std::pair<objects::Name, std::pair<aleph::objects::Name, iroha::Children>>>);
 static_assert(std::is_same_v<decltype(&Qualification::qualify),
     objects::Name (Qualification::*)(aleph::objects::Name) const>);
+static_assert(std::is_same_v<decltype(&Entry::absorb),
+    bool (Entry::*)(EntryContent) const>);
+static_assert(std::is_same_v<decltype(Entry::create),
+    Factory<Entity, std::string, EntryContent>>);
 
 int main() {
     if (find_component_definition<Entry::Component>() || is_payload_registered<EntryContent>()) return 1;
@@ -52,6 +56,11 @@ int main() {
 
     const auto catalog = Entity::create();
     if (catalog.add<objects::Catalog>().get<objects::Stamp>()->visits != 1) return 1;
+    const auto created_catalog = objects::Catalog::create(7);
+    const auto* created_catalog_component = created_catalog.component<objects::Catalog>();
+    if (!created_catalog.is_alive() || !created_catalog_component
+        || created_catalog_component->get<objects::Stamp>()->visits != 8) return 1;
+    created_catalog.destroy();
     catalog.destroy();
 
     const auto entity = Entity::create();
@@ -79,7 +88,10 @@ int main() {
     const std::vector<std::string> path{"journal", "entry"};
     entry->replace_path(path);
     const auto view = entry->tree_path.get();
-    const bool passed = aleph::smoke::partition_loaded() && entry->unlocked
+    EntryContent incoming;
+    incoming.unlocked = true;
+    const bool absorbed = entry->absorb(std::move(incoming));
+    const bool passed = aleph::smoke::partition_loaded() && entry->unlocked && absorbed
         && entry->some_method(TextLiteral{"hello"}, "hello") && counts->count == 1
         && counts->score(2.f, 3.) == 6. && counts->copy_from(entity) == entity.value()
         && tagged->tag.get() == "Journal" && component.call<&Entry::Component::additional_method>() == 1.25f
@@ -87,6 +99,25 @@ int main() {
     entity.remove<Entry::Component>();
     const bool lifetimes = !entry->is_alive() && entity.get<objects::Name>() && entity.get<Cache>();
     entity.destroy();
+    const auto parent = Entity::create();
+    EntryContent content;
+    content.unlocked = true;
+    const auto created = Entry::create(parent, "Created", std::move(content));
+    const auto* created_component = created.component<Entry::Component>();
+    const bool factory = created.is_alive() && created_component
+        && created_component->get<EntryContent>()->unlocked && created.get<objects::Name>()->value == "Created"
+        && created.get<Parent>()->entity == parent;
+    const auto target = Entity::create();
+    EntryContent applied_content;
+    applied_content.unlocked = true;
+    Entry::create.apply(target, parent, "Applied", std::move(applied_content));
+    const auto* applied_component = target.component<Entry::Component>();
+    const bool applied = target.is_alive() && applied_component
+        && applied_component->get<EntryContent>()->unlocked && target.get<objects::Name>()->value == "Applied"
+        && target.get<Parent>()->entity == parent;
+    target.destroy();
+    created.destroy();
+    parent.destroy();
     world.destroy();
-    return passed && lifetimes ? 0 : 1;
+    return passed && lifetimes && factory && applied ? 0 : 1;
 }

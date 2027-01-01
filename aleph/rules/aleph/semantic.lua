@@ -32,6 +32,8 @@ local function resolve_type(syntax, root, imported)
         return {kind = "array", element = resolve_type(syntax.element, root, imported), location = syntax.location}
     elseif syntax.kind == "optional" then
         return {kind = "optional", value = resolve_type(syntax.value, root, imported), location = syntax.location}
+    elseif syntax.kind == "reference" then
+        return {kind = "reference", value = resolve_type(syntax.value, root, imported), location = syntax.location}
     end
     local result = qualified_name(syntax.parts)
     result.kind = "named"
@@ -48,6 +50,10 @@ local function resolve_type(syntax, root, imported)
 end
 
 local inferred_types = {boolean = "Bool", string = "String", integer = "Int", real = "Double"}
+local builtin_types = {
+    Bool = true, String = true, Int = true, Long = true, Float = true, Double = true,
+    Text = true, Entity = true, Pair = true, Map = true, MultiMap = true
+}
 
 local function default_value(literal)
     if not literal then return nil end
@@ -60,6 +66,7 @@ end
 local function type_key(type_ref, namespace)
     if type_ref.kind == "array" then return type_key(type_ref.element, namespace) .. "[]" end
     if type_ref.kind == "optional" then return type_key(type_ref.value, namespace) .. "?" end
+    if type_ref.kind == "reference" then return type_key(type_ref.value, namespace) .. "&" end
     local name = table.concat(type_ref.parts, "::")
     if not type_ref.absolute then name = namespace .. "::" .. name end
     if #type_ref.arguments == 0 then return name end
@@ -101,6 +108,17 @@ function main(syntax)
     local function resolve(syntax_type)
         return resolve_type(syntax_type, root, imported)
     end
+    local function reject_references(type_ref)
+        if type_ref.kind == "reference" then
+            fail(type_ref.location, "reference types are only allowed as behavior arguments")
+        elseif type_ref.kind == "array" then
+            reject_references(type_ref.element)
+        elseif type_ref.kind == "optional" then
+            reject_references(type_ref.value)
+        else
+            for _, argument in ipairs(type_ref.arguments) do reject_references(argument) end
+        end
+    end
     local function validate_signature(type_ref)
         if type_ref.kind == "array" then
             validate_signature(type_ref.element)
@@ -108,6 +126,8 @@ function main(syntax)
         elseif type_ref.kind == "optional" then
             validate_signature(type_ref.value)
             return
+        elseif type_ref.kind == "reference" then
+            fail(type_ref.location, "reference types are only allowed as behavior arguments")
         end
         local name = table.concat(type_ref.parts, "::")
         if not type_ref.absolute then name = namespace .. "::" .. name end
@@ -119,9 +139,33 @@ function main(syntax)
         end
         for _, argument in ipairs(type_ref.arguments) do validate_signature(argument) end
     end
+    local function validate_payload_reference(type_ref)
+        local target = type_ref.value
+        if target.kind ~= "named" or #target.arguments > 0 then
+            fail(type_ref.location, "reference types must name a Payload")
+        end
+        local name = table.concat(target.parts, "::")
+        local builtin = not target.absolute and builtin_types[target.parts[1]]
+        if builtin then fail(type_ref.location, "reference types must name a Payload") end
+        if not target.absolute then name = namespace .. "::" .. name end
+        local kinds = declarations[name]
+        if kinds and not kinds.payload then
+            fail(type_ref.location, "reference types must name a Payload")
+        end
+        validate_signature(target)
+    end
     local function signature_type(syntax_type)
         local type_ref = resolve(syntax_type)
         validate_signature(type_ref)
+        return type_ref
+    end
+    local function argument_type(syntax_type)
+        local type_ref = resolve(syntax_type)
+        if type_ref.kind == "reference" then
+            validate_payload_reference(type_ref)
+        else
+            validate_signature(type_ref)
+        end
         return type_ref
     end
     for _, declaration in ipairs(syntax.declarations) do
@@ -136,6 +180,7 @@ function main(syntax)
         local requirements = {require = {}, own = {}}
         for _, member in ipairs(declaration.members) do
             if member.kind == "implement" or member.kind == "require" or member.kind == "own" then
+                reject_references(member.type)
                 local type_ref = resolve(member.type)
                 local key = type_key(type_ref, namespace)
                 local known = declarations[key]
@@ -164,9 +209,20 @@ function main(syntax)
                 if member.kind == "property" then
                     contract.type = signature_type(member.type)
                     contract.readonly = member.readonly
+                elseif member.kind == "factory" then
+                    contract.parameters = {}
+                    local parameters = {}
+                    for _, parameter in ipairs(member.parameters) do
+                        declare(parameters, parameter.name, "parameter")
+                        contract.parameters[#contract.parameters + 1] = {
+                            name = identifier(parameter.name), type = argument_type(parameter.type),
+                            location = parameter.name
+                        }
+                    end
                 elseif member.kind == "field" then
                     contract.default = default_value(member.default)
                     if member.type then
+                        reject_references(member.type)
                         contract.type = resolve(member.type)
                     else
                         contract.type = {
@@ -181,7 +237,7 @@ function main(syntax)
                     for _, parameter in ipairs(member.parameters) do
                         declare(parameters, parameter.name, "parameter")
                         contract.parameters[#contract.parameters + 1] = {
-                            name = identifier(parameter.name), type = signature_type(parameter.type), location = parameter.name
+                            name = identifier(parameter.name), type = argument_type(parameter.type), location = parameter.name
                         }
                     end
                 end

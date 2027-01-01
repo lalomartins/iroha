@@ -22,7 +22,7 @@ component Entry {
 }
 ```
 
-Methods take named parameters (`find(name: String): Entity`). Omit the return type for void. Payload fields can specify a type, infer it from a literal default, or specify both. `T[]` maps to `std::vector<T>` in Payloads and `std::span<const T>` in Behavior signatures and Properties. Copy a span's elements if they must outlive the call or backing storage. `T?` maps to `std::optional<T>`; combine suffixes after their type, so `T[]?` is an optional array and `T?[]` is an array of optional elements. `Map<K, V>` maps to `std::map<K, V>`, and `MultiMap<K, V>` maps to `std::multimap<K, V>`. Use `require` for shared Payloads and `own` for Component-owned Payloads. `transient` and `persistent` describe future persistence semantics.
+Methods take named parameters (`find(name: String): Entity`). Omit the return type for void. Payload fields can specify a type, infer it from a literal default, or specify both. `T[]` maps to `std::vector<T>` in Payloads and `std::span<const T>` in Behavior signatures and Properties. Copy a span's elements if they must outlive the call or backing storage. `T?` maps to `std::optional<T>`; combine suffixes after their type, so `T[]?` is an optional array and `T?[]` is an array of optional elements. `Map<K, V>` maps to `std::map<K, V>`, and `MultiMap<K, V>` maps to `std::multimap<K, V>`. `&P` is allowed only on a Payload in a Behavior argument and marks an unattached Payload passed by value (`P`), which the behavior either destroys or takes ownership of with `std::move`. Factories therefore accept Payload initializer arguments directly, like ordinary constructors. Use `require` for shared Payloads and `own` for Component-owned Payloads. `transient` and `persistent` describe future persistence semantics.
 
 Definitions use unqualified names in the current namespace. Use top-level imports such as `import parlay` for cross-module references and application initialization dependencies. Iroha and the current root are implicit. In `game::journal`, `objects::Name` refers to `game::objects::Name` unless `objects` is imported as a top-level module. Aleph's leading `::objects::Name` forces lookup under `game`.
 
@@ -60,6 +60,8 @@ void implement_module() {
 }
 }
 ```
+
+Declare Component factories with `factory name(params...)`. Each factory name must be unique and maps to an `iroha::Factory` static member on the Component (standalone) or paired Trait. Calling the static Factory creates an Entity; use `.apply(entity, ...)` to populate an existing Entity. Supply backing lambdas in the Implementation's `.factories` group; each lambda takes the target `Entity` followed by the declared parameters, like `iroha::Factory::build`.
 
 Within a Trait group, put method bodies in `.behaviors`, getters in `.get`, and setters in `.set`. Use declaration order for C++ designated initializers within each group. Trait group names use the final segment of the Trait name, with numeric suffixes such as `_2` for collisions. Use the top-level `.initializer` for per-instance setup after Payload construction.
 

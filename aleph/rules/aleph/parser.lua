@@ -30,6 +30,7 @@ function main(tokens)
     end
 
     local function type_reference()
+        local reference = accept("&")
         local root_relative = accept("::") ~= nil
         local parts = qualified_name()
         local arguments = {}
@@ -50,6 +51,9 @@ function main(tokens)
                 if not question then break end
                 type_ref = {kind = "optional", value = type_ref, location = question}
             end
+        end
+        if reference then
+            type_ref = {kind = "reference", value = type_ref, location = reference}
         end
         return type_ref
     end
@@ -111,6 +115,12 @@ function main(tokens)
             local transient = accept("identifier", "transient") ~= nil
             if not transient then accept("identifier", "persistent") end
             return {kind = name.text, type = type_reference(), transient = transient}
+        end
+        if name.text == "factory" and tokens[index].kind == "identifier" then
+            local factory_name = expect("identifier")
+            expect("(")
+            local params = parameters()
+            return {kind = "factory", name = factory_name, parameters = params}
         end
         return method(name)
     end

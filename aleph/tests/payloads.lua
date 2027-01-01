@@ -99,6 +99,45 @@ payload Content {
         "::std::optional<::iroha::Text> text{::iroha::Text{::iroha::TextLiteral{::std::string{\"Note\", 4}}}};",
         1, true))
 
+    local factories = analyze([[
+module example
+payload Content { unlocked = false }
+trait Entry { unlocked: Bool! }
+component Entry {
+    implement Entry
+    own Content
+    factory create(parent: Entity, name: String, content: &Content)
+    factory make_empty()
+    consume(content: &Content): Bool
+}
+component Standalone {
+    factory build(value: Int)
+}
+]])
+    local paired_component = factories.declarations[3]
+    local factory_member = paired_component.members[1]
+    assert(factory_member.kind == "factory" and factory_member.name == "create")
+    assert(factory_member.parameters[3].type.kind == "reference")
+    assert(factory_member.parameters[3].type.value.parts[1] == "Content")
+    local factory_output = cpp(factories)
+    assert(factory_output:find(
+        "static ::iroha::Factory<::iroha::Entity, ::std::string, Content> create;",
+        1, true))
+    assert(factory_output:find("static ::iroha::Factory<> make_empty;", 1, true))
+    assert(factory_output:find("static ::iroha::Factory<::std::int32_t> build;", 1, true))
+    assert(factory_output:find(
+        "::iroha::Behavior<void(::iroha::Entity, ::iroha::Entity, ::std::string, ::example::Content)> create;",
+        1, true))
+    assert(factory_output:find(
+        "::iroha::Behavior<bool(const ::iroha::Component&, ::example::Content)> consume;",
+        1, true))
+    assert(factory_output:find("} factories;", 1, true))
+    assert(factory_output:find(
+        "inline ::iroha::Factory<::iroha::Entity, ::std::string, ::example::Content> Entry::create;",
+        1, true))
+    assert(factory_output:find("Entry::create.build = ::std::move(input.factories.create);", 1, true))
+    assert(factory_output:find("::example::Standalone::build.build = ::std::move(input.factories.build);", 1, true))
+
     local function rejects(source, diagnostic)
         local ok, message = pcall(function () return cpp(analyze("module example\n" .. source)) end)
         assert(not ok and tostring(message):find(diagnostic, 1, true), tostring(message))
@@ -112,6 +151,26 @@ payload Content {
     rejects("payload P { value: P? }", "cyclic by-value Payload reference")
     rejects("payload P { value: Int? = \"nope\" }", "literal default does not match the field type")
     rejects("component C {} trait T { value: C? }", "Component types cannot appear")
+    rejects("component C { factory make() factory make() }", "duplicate member 'make'")
+    rejects("component C { make() factory make() }", "duplicate member 'make'")
+    rejects("trait Entry { create() } component Entry { factory create() }",
+        "C++ Trait member name collision for 'create'")
+    rejects("component C {} component D { factory make(value: C) }", "Component types cannot appear")
+    rejects("payload P { value: &P }", "reference types are only allowed as behavior arguments")
+    rejects("payload P {} trait T { value: &P! }",
+        "reference types are only allowed as behavior arguments")
+    rejects("payload P {} trait T { consume(value: &P): &P }",
+        "reference types are only allowed as behavior arguments")
+    rejects("payload P {} trait T { consume(value: &String) }", "reference types must name a Payload")
+    rejects("payload P {} component C { consume(value: &P[]) }", "reference types must name a Payload")
+    rejects("payload P {} component C { consume(value: Map<String, &P>) }",
+        "reference types are only allowed as behavior arguments")
+    rejects("trait T {} payload P {} component C { consume(value: &T) }",
+        "reference types must name a Payload")
+    rejects("component C {} component D { consume(value: &C) }",
+        "reference types must name a Payload")
+    rejects("payload P {} component C { require &P }", "reference types are only allowed as behavior arguments")
+    rejects("payload P {} component C { factory make(value: &String) }", "reference types must name a Payload")
     rejects("payload P {} component C { require P? }", "require and own expect a Payload type")
     rejects("payload P {} component C { implement P }", "implement requires a Trait type")
     rejects("component C { own T own transient T }", "duplicate Payload requirement")

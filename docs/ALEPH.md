@@ -46,8 +46,9 @@ An imported top-level name takes precedence over a sibling of the same name. In 
 | `MultiMap<K, V>` | `std::multimap<K, V>` |
 | `T[]` | `std::vector<T>` in Payloads, `std::span<const T>` in Behavior signatures and Trait Properties |
 | `T?` | `std::optional<T>` |
+| `&P` | `P` by value in Behavior arguments |
 
-Optional and array suffixes apply after the type they follow and can be combined: `Text[]?` is an optional array, while `Text?[]` is an array of optional elements. The array context still determines whether the array maps to a vector or span.
+Optional and array suffixes apply after the type they follow and can be combined: `Text[]?` is an optional array, while `Text?[]` is an array of optional elements. The array context still determines whether the array maps to a vector or span. A leading `&` is allowed only on Payloads in Behavior arguments and represents an unattached Payload passed by value. The behavior either lets it be destroyed or takes ownership with `std::move`, for example by passing it with `iroha::owned(...)` to `entity.add<...>()`. Factories accept and behave like ordinary constructors: `Entry::create(parent, "Created", EntryContent{.unlocked = true})`.
 
 Unqualified types outside this table use ordinary C++ name lookup in the current namespace. Aleph reports lexical, syntax, duplicate-name, and generated-name errors with the source file, line, and column.
 
@@ -71,6 +72,7 @@ component Entry {
     require transient Cache
     own EntryContent
     additional_method(): Float
+    factory create(parent: Entity, name: String, content: &EntryContent)
 }
 ```
 
@@ -80,7 +82,17 @@ Use `require` for shared Payloads and `own` for Component-owned Payloads. Requir
 
 An Aleph Trait and Component in the same module can share a name. `Entry` denotes the Trait in `implement Entry` and in type signatures. In C++, the same-name Component is `Entry::Component`. Use `entity.trait<Entry>()` for the public contract and `entity.add<Entry::Component>()` when constructing the entity. Components with distinct names still generate top-level C++ types. Component types cannot appear in Aleph Properties or Behavior parameters and returns, including inside arrays or type arguments.
 
-A Component can implement multiple Traits, including generated Traits from imported modules. Call `iroha::implement<ComponentType>({...})` in the primary module's `implement_module()` hook. Each Trait has a group named after its unqualified name, with `behaviors`, `get`, and `set` groups where applicable. If a group name is already used, the generator appends `_2`, `_3`, and so on. The Component's own Behaviors go in the top-level `behaviors` group, alongside the optional `initializer`.
+A Component can implement multiple Traits, including generated Traits from imported modules. Call `iroha::implement<ComponentType>({...})` in the primary module's `implement_module()` hook. Each Trait has a group named after its unqualified name, with `behaviors`, `get`, and `set` groups where applicable. If a group name is already used, the generator appends `_2`, `_3`, and so on. The Component's own Behaviors go in the top-level `behaviors` group, alongside `factories` and the optional `initializer`.
+
+A Component can declare multiple factories, each with a unique name. A factory exposes an `iroha::Factory` whose parameters are the declared Aleph parameters. For a standalone Component it is a static member of the Component type; for paired declarations it is a static member of the Trait, so `Entry::create` is a static `iroha::Factory<...>` rather than a function. Calling it directly omits the target `Entity` and creates one; calling `Entry::create.apply(entity, ...)` populates an existing live Entity instead:
+
+```cpp
+const auto start_here = Entry::create(
+    parent, "Start Here", EntryContent{.unlocked = true});
+Entry::create.apply(existing, parent, "Start Here", EntryContent{.unlocked = true});
+```
+
+Supply each backing lambda in the Implementation's `factories` group. Like `Factory::build`, the lambda receives the target `Entity` before the declared parameters. A `&Payload` factory parameter is an unattached Payload passed by value, so callers construct it directly alongside the other constructor arguments.
 
 ```cpp
 void implement_module() {
@@ -108,6 +120,14 @@ void implement_module() {
         .behaviors = {
             .additional_method = [](const iroha::Component&) { return 1.0f; },
         },
+        .factories = {
+            .create = [](iroha::Entity self, iroha::Entity parent, std::string name,
+                         EntryContent content) {
+                self.add<objects::Name>(objects::Name{std::move(name)});
+                self.set_parent(parent);
+                self.add<Entry::Component>(iroha::owned(std::move(content)));
+            },
+        },
     });
 }
 ```
@@ -116,7 +136,7 @@ Behavior array parameters and results borrow contiguous storage. A getter can re
 
 ## Implement a contract in C++
 
-Re-export the generated `:types` partition from the handwritten primary module with `export import :types;`. Generated accessors use `get_<property>` and, for writable Properties, `set_<property>`. The Behavior signature prepends `const iroha::Component&` to the Aleph parameters. Values are passed by value, and property setters return `void`. When a Component is declared in C++, bind the generated Trait methods using ordinary CAT registration.
+Re-export the generated `:types` partition from the handwritten primary module with `export import :types;`. Generated accessors use `get_<property>` and, for writable Properties, `set_<property>`. The Behavior signature prepends `const iroha::Component&` to the Aleph parameters. Values are passed by value; a leading `&` marks an unattached Payload argument that the behavior destroys or takes ownership of with `std::move`. Property setters return `void`. When a Component is declared in C++, bind the generated Trait methods using ordinary CAT registration.
 
 ```cpp
 // In ComponentDefinition<EntryComp>:

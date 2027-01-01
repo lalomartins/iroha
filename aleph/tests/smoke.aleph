@@ -14,6 +14,7 @@ trait Entry {
     replace_path(values: String[])
     some_method(foo: Text, expected: String): Bool
     other_method()
+    absorb(content: &EntryContent): Bool
 }
 
 /* Trait declarations belong to the module namespace. */
@@ -68,4 +69,5 @@ component Entry {
     require transient Cache
     own persistent EntryContent
     additional_method(): Float
+    factory create(parent: Entity, name: String, content: &EntryContent)
 }
