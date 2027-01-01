@@ -61,6 +61,41 @@ trait Entry { get(): objects::Catalog }
     assert(imported:find("typename T::aleph_component_contract", 1, true))
     assert(imported:find("operator()<::objects::Catalog>()", 1, true))
 
+    local optional = analyze([[
+module example
+trait Entry {
+    foo: Int?!
+    bar: iroha::Text[]?!
+    qux: iroha::Text?[]!
+}
+payload Content {
+    foo: Int?
+    bar: iroha::Text[]?
+    qux: iroha::Text?[]
+    defaulted: Int? = 5
+    text: Text? = "Note"
+}
+]])
+    local optional_trait, optional_payload = optional.declarations[1], optional.declarations[2]
+    assert(optional_trait.members[1].type.kind == "optional")
+    assert(optional_trait.members[2].type.kind == "optional"
+        and optional_trait.members[2].type.value.kind == "array")
+    assert(optional_trait.members[3].type.kind == "array"
+        and optional_trait.members[3].type.element.kind == "optional")
+    local optional_output = cpp(optional)
+    assert(optional_output:find("#include <optional>", 1, true))
+    assert(optional_output:find("::std::optional<::std::int32_t> get_foo()", 1, true))
+    assert(optional_output:find("::std::optional<::std::span<const ::iroha::Text>> get_bar()", 1, true))
+    assert(optional_output:find("::std::span<const ::std::optional<::iroha::Text>> get_qux()", 1, true))
+    assert(optional_payload.kind == "payload")
+    assert(optional_output:find("::std::optional<::std::int32_t> foo{};", 1, true))
+    assert(optional_output:find("::std::optional<::std::vector<::iroha::Text>> bar{};", 1, true))
+    assert(optional_output:find("::std::vector<::std::optional<::iroha::Text>> qux{};", 1, true))
+    assert(optional_output:find("::std::optional<::std::int32_t> defaulted{5};", 1, true))
+    assert(optional_output:find(
+        "::std::optional<::iroha::Text> text{::iroha::Text{::iroha::TextLiteral{::std::string{\"Note\", 4}}}};",
+        1, true))
+
     local function rejects(source, diagnostic)
         local ok, message = pcall(function () return cpp(analyze("module example\n" .. source)) end)
         assert(not ok and tostring(message):find(diagnostic, 1, true), tostring(message))
@@ -69,6 +104,10 @@ trait Entry { get(): objects::Catalog }
     rejects("payload P { value: Bool = 12 }", "literal default does not match the field type")
     rejects("payload P { value: Map<Int> }", "type 'Map' expects 2 type arguments")
     rejects("payload P { value: P }", "cyclic by-value Payload reference")
+    rejects("payload P { value: P? }", "cyclic by-value Payload reference")
+    rejects("payload P { value: Int? = \"nope\" }", "literal default does not match the field type")
+    rejects("component C {} trait T { value: C? }", "Component types cannot appear")
+    rejects("payload P {} component C { require P? }", "require and own expect a Payload type")
     rejects("payload P {} component C { implement P }", "implement requires a Trait type")
     rejects("component C { own T own transient T }", "duplicate Payload requirement")
     rejects("trait Entry {} trait Entry {}", "duplicate declaration 'Entry'")

@@ -44,6 +44,9 @@ An imported top-level name takes precedence over a sibling of the same name. In 
 | `Pair<A, B>` | `std::pair<A, B>` |
 | `Map<K, V>` | `std::map<K, V>` |
 | `T[]` | `std::vector<T>` in Payloads, `std::span<const T>` in Behavior signatures and Trait Properties |
+| `T?` | `std::optional<T>` |
+
+Optional and array suffixes apply after the type they follow and can be combined: `Text[]?` is an optional array, while `Text?[]` is an array of optional elements. The array context still determines whether the array maps to a vector or span.
 
 Unqualified types outside this table use ordinary C++ name lookup in the current namespace. Aleph reports lexical, syntax, duplicate-name, and generated-name errors with the source file, line, and column.
 

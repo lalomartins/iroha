@@ -43,6 +43,8 @@ local function cpp_type(type_ref, payload, local_types)
     if type_ref.kind == "array" then
         local element = cpp_type(type_ref.element, payload, local_types)
         return payload and "::std::vector<" .. element .. ">" or "::std::span<const " .. element .. ">"
+    elseif type_ref.kind == "optional" then
+        return "::std::optional<" .. cpp_type(type_ref.value, payload, local_types) .. ">"
     end
     local name = type_ref.parts[1]
     local builtin = not type_ref.absolute and builtin_types[name]
@@ -93,7 +95,12 @@ end
 local function cpp_default(field)
     local literal = field.default
     if not literal then return "{}" end
+    local wrappers = {}
     local ref = field.type
+    while ref.kind == "optional" do
+        wrappers[#wrappers + 1] = ref
+        ref = ref.value
+    end
     local name = ref.kind == "named" and not ref.absolute and ref.parts[1]
     local type_name = cpp_type(ref, true)
     local text = type_name == "::iroha::Text"
@@ -106,31 +113,48 @@ local function cpp_default(field)
     if (scalar and not matches) or ref.kind == "array" or name == "Map" or name == "Pair" then
         fail(literal.location, "literal default does not match the field type")
     end
+    local expression, braced
     if literal.kind == "string" then
         local value = string_literal(literal.value)
-        if text then value = "::iroha::TextLiteral{::std::string{" .. value .. ", " .. #literal.value .. "}}" end
-        if name == "String" then value = value .. ", " .. #literal.value end
-        return "{" .. value .. "}"
-    end
-    if literal.kind == "boolean" then return literal.value and "{true}" or "{false}" end
-
-    local sign, digits, suffix = literal.value:match("^([+-]?)(%d+)(.*)$")
-    digits = digits:gsub("^0+", "")
-    if digits == "" then digits = "0" end
-    local number = (sign == "-" and "-" or "") .. digits .. suffix
-    if name == "Int" or name == "Long" then
-        local limit = name == "Int" and "2147483647" or "9223372036854775807"
-        if sign == "-" then limit = name == "Int" and "2147483648" or "9223372036854775808" end
-        if #digits > #limit or (#digits == #limit and digits > limit) then
-            fail(literal.location, "integer default is out of range for " .. name)
+        if text then
+            local literal_expression = "::iroha::TextLiteral{::std::string{" .. value .. ", " .. #literal.value .. "}}"
+            expression = "::iroha::Text{" .. literal_expression .. "}"
+            braced = "{" .. literal_expression .. "}"
+        elseif name == "String" then
+            expression = "::std::string{" .. value .. ", " .. #literal.value .. "}"
+            braced = "{" .. value .. ", " .. #literal.value .. "}"
+        else
+            expression = value
+            braced = "{" .. value .. "}"
         end
-        if number == "-9223372036854775808" then return "{-9223372036854775807LL - 1}" end
-        if name == "Long" then number = number .. "LL" end
-    elseif name == "Float" or name == "Double" then
-        if suffix == "" then number = number .. ".0" end
-        if name == "Float" then number = number .. "f" end
+    elseif literal.kind == "boolean" then
+        expression = literal.value and "true" or "false"
+        braced = "{" .. expression .. "}"
+    else
+        local sign, digits, suffix = literal.value:match("^([+-]?)(%d+)(.*)$")
+        digits = digits:gsub("^0+", "")
+        if digits == "" then digits = "0" end
+        local number = (sign == "-" and "-" or "") .. digits .. suffix
+        if name == "Int" or name == "Long" then
+            local limit = name == "Int" and "2147483647" or "9223372036854775807"
+            if sign == "-" then limit = name == "Int" and "2147483648" or "9223372036854775808" end
+            if #digits > #limit or (#digits == #limit and digits > limit) then
+                fail(literal.location, "integer default is out of range for " .. name)
+            end
+            if number == "-9223372036854775808" then number = "-9223372036854775807LL - 1" end
+            if name == "Long" and number ~= "-9223372036854775807LL - 1" then number = number .. "LL" end
+        elseif name == "Float" or name == "Double" then
+            if suffix == "" then number = number .. ".0" end
+            if name == "Float" then number = number .. "f" end
+        end
+        expression = number
+        braced = "{" .. number .. "}"
     end
-    return "{" .. number .. "}"
+    if #wrappers == 0 then return braced end
+    for index = #wrappers, 2, -1 do
+        expression = cpp_type(wrappers[index], true) .. "{" .. expression .. "}"
+    end
+    return "{" .. expression .. "}"
 end
 
 local function behavior_field(result, name, parameters, local_types)
@@ -151,6 +175,10 @@ local function payload_order(payloads, namespace)
     local function dependency(type_ref)
         -- A vector can hold a forward-declared element, including a recursive Payload.
         if type_ref.kind == "array" then return end
+        if type_ref.kind == "optional" then
+            dependency(type_ref.value)
+            return
+        end
         local payload = named[cpp_name(type_ref)]
         if payload and (type_ref.absolute or not builtin_types[type_ref.parts[1]]) then
             visit(payload, type_ref.locations[1])
@@ -178,6 +206,7 @@ function main(model)
     if #model.declarations > 0 then
         line("#include <cstdint>")
         line("#include <map>")
+        line("#include <optional>")
         line("#include <span>")
         line("#include <string>")
         line("#include <utility>")
@@ -395,6 +424,9 @@ function main(model)
         if not type_ref then return end
         if type_ref.kind == "array" then
             check_signature(type_ref.element)
+            return
+        elseif type_ref.kind == "optional" then
+            check_signature(type_ref.value)
             return
         end
         for _, argument in ipairs(type_ref.arguments) do check_signature(argument) end

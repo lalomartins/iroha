@@ -30,6 +30,8 @@ end
 local function resolve_type(syntax, root, imported)
     if syntax.kind == "array" then
         return {kind = "array", element = resolve_type(syntax.element, root, imported), location = syntax.location}
+    elseif syntax.kind == "optional" then
+        return {kind = "optional", value = resolve_type(syntax.value, root, imported), location = syntax.location}
     end
     local result = qualified_name(syntax.parts)
     result.kind = "named"
@@ -57,6 +59,7 @@ end
 
 local function type_key(type_ref, namespace)
     if type_ref.kind == "array" then return type_key(type_ref.element, namespace) .. "[]" end
+    if type_ref.kind == "optional" then return type_key(type_ref.value, namespace) .. "?" end
     local name = table.concat(type_ref.parts, "::")
     if not type_ref.absolute then name = namespace .. "::" .. name end
     if #type_ref.arguments == 0 then return name end
@@ -102,6 +105,9 @@ function main(syntax)
         if type_ref.kind == "array" then
             validate_signature(type_ref.element)
             return
+        elseif type_ref.kind == "optional" then
+            validate_signature(type_ref.value)
+            return
         end
         local name = table.concat(type_ref.parts, "::")
         if not type_ref.absolute then name = namespace .. "::" .. name end
@@ -142,7 +148,9 @@ function main(syntax)
                     implementations[key] = true
                     entry.implements[#entry.implements + 1] = {type = type_ref, location = location}
                 else
-                    if known and not known.payload then fail(location, "require and own expect a Payload type") end
+                    if type_ref.kind ~= "named" or (known and not known.payload) then
+                        fail(location, "require and own expect a Payload type")
+                    end
                     local same_storage = requirements[member.kind]
                     if same_storage[key] then fail(location, "duplicate Payload requirement '" .. key .. "'") end
                     same_storage[key] = true

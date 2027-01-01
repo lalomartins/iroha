@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -24,6 +25,14 @@ static_assert(!std::is_assignable_v<decltype(Entry::content)&, Text>);
 static_assert(std::is_assignable_v<decltype(Entry::unlocked)&, bool>);
 static_assert(std::is_same_v<decltype(EntryContent::tree_path), std::vector<std::string>>);
 static_assert(std::is_same_v<decltype(EntryContent::counts), std::map<std::string, std::int32_t>>);
+static_assert(std::is_same_v<decltype(EntryContent::optional_foo), std::optional<std::int32_t>>);
+static_assert(std::is_same_v<decltype(EntryContent::optional_bar), std::optional<std::vector<Text>>>);
+static_assert(std::is_same_v<decltype(EntryContent::optional_qux), std::vector<std::optional<Text>>>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().optional_text.get()), std::optional<Text>>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().optional_list.get()),
+    std::optional<std::span<const Text>>>);
+static_assert(std::is_same_v<decltype(std::declval<Qualification>().optional_elements.get()),
+    std::span<const std::optional<Text>>>);
 static_assert(std::is_same_v<decltype(std::declval<Entry>().tree_path.get()), std::span<const std::string>>);
 static_assert(std::is_same_v<decltype(std::declval<Qualification>().imported.get()), objects::Name>);
 static_assert(std::is_same_v<decltype(std::declval<Qualification>().sibling.get()), aleph::objects::Name>);
@@ -57,6 +66,10 @@ int main() {
         || entry->unlocked || entry->name.get().source() != "Journal"
         || entry->content.get().source() != "An entry" || !entity.get<Cache>()->enabled
         || entity.get<EntryContent>() || component.get<EntryContent>()->revision != 5
+        || component.get<EntryContent>()->optional_foo || component.get<EntryContent>()->optional_bar
+        || !component.get<EntryContent>()->optional_qux.empty()
+        || component.get<EntryContent>()->optional_default != 7
+        || component.get<EntryContent>()->optional_text->source() != "Note"
         || component.get<EntryContent>()->counts.at("initial") != 1) return 1;
     entry->unlocked = true;
     entry->other_method();

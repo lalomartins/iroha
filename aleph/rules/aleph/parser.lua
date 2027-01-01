@@ -40,9 +40,16 @@ function main(tokens)
             expect(">")
         end
         local type_ref = {kind = "named", parts = parts, root_relative = root_relative, arguments = arguments}
-        while accept("[") do
-            expect("]")
-            type_ref = {kind = "array", element = type_ref, location = parts[1]}
+        while true do
+            local array = accept("[")
+            if array then
+                expect("]")
+                type_ref = {kind = "array", element = type_ref, location = parts[1]}
+            else
+                local question = accept("?")
+                if not question then break end
+                type_ref = {kind = "optional", value = type_ref, location = question}
+            end
         end
         return type_ref
     end

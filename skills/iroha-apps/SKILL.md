@@ -24,7 +24,7 @@ For new app types on an Aleph-enabled target, declare Traits, Payloads, and Comp
 
 Use Traits for an Entity's public domain API. Put commands and rules in Component Behaviors. Expose readable values through Properties and provide setters when assignment is a meaningful operation. Keep Payload access for Behavior implementations, construction, and reactive subscriptions.
 
-Isekai's `Item` is a Trait implemented by `ItemComp`. The UI and Console use the same interface.
+Isekai's Aleph `Item` Trait is implemented by `Item::Component`. The UI and Console use the same interface.
 
 ```cpp
 if (auto item = entity.trait<isekai::items::Item>()) {

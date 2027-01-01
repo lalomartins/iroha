@@ -30,6 +30,9 @@ trait Qualification {
     inferred: shared::Name!
     forced: ::shared::Name!
     mixed: Pair<objects::Name, Pair<::objects::Name, iroha::Children>>!
+    optional_text: Text?!
+    optional_list: Text[]?!
+    optional_elements: Text?[]!
     qualify(value: ::objects::Name): objects::Name
 }
 
@@ -41,6 +44,11 @@ payload EntryContent {
     counts: Map<String, Int>
     revision: Long = 5
     stats: EntryStats
+    optional_foo: Int?
+    optional_bar: Text[]?
+    optional_qux: Text?[]
+    optional_default: Int? = 7
+    optional_text: Text? = "Note"
 }
 
 payload EntryStats {
