@@ -255,6 +255,7 @@ function main(model)
     for _, imported in ipairs(model.imports) do
         line("import " .. cpp_identifier(imported.text, imported) .. ";")
     end
+    for _, sibling in ipairs(model.sibling_imports) do line("import " .. sibling .. ";") end
     line()
     if #model.declarations == 0 then
         line("export namespace " .. namespace .. " {}")

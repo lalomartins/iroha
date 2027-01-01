@@ -6,8 +6,8 @@ function main()
     local parser = import("parser", {rootdir = compiler})
     local semantic = import("semantic", {rootdir = compiler})
     local cpp = import("cpp", {rootdir = compiler})
-    local function compile(source)
-        return cpp(semantic(parser(lexer(source, "names.aleph"))))
+    local function compile(source, modules)
+        return cpp(semantic(parser(lexer(source, "names.aleph")), modules))
     end
 
     local output = compile([[
@@ -32,6 +32,38 @@ trait Entry {
     end
     assert(output:find("::std::pair<::isekai::objects::Name, ::clockwork::ui::Button> get_mixed()", 1, true))
     assert(output:find("::isekai::clockwork::ui::Button get_sibling()", 1, true))
+
+    local siblings = compile([[
+module isekai::combat
+import encounters
+trait Combat {
+    sibling: reports::DefeatReport!
+    relative: ::reports::DefeatReport!
+    rooted: isekai::reports::DefeatReport!
+    external: encounters::DefeatReport!
+    forced: ::encounters::DefeatReport!
+    nested: Pair<String, reports::detail::Stats?>!
+    local_type: isekai::combat::Combat!
+    root_type: isekai::aliases::Code!
+}
+]], {isekai = true, ["isekai.combat"] = true, ["isekai.reports"] = true, ["isekai.encounters"] = true})
+    for _, getter in ipairs({"sibling", "relative", "rooted"}) do
+        assert(siblings:find("::isekai::reports::DefeatReport get_" .. getter, 1, true))
+    end
+    local _, copies = siblings:gsub("import isekai%.reports;", "")
+    assert(copies == 1)
+    assert(siblings:find("import isekai.encounters;", 1, true))
+    assert(siblings:find("::encounters::DefeatReport get_external()", 1, true))
+    assert(siblings:find("::isekai::encounters::DefeatReport get_forced()", 1, true))
+    assert(siblings:find("import isekai;", 1, true))
+    assert(not siblings:find("import isekai.combat;", 1, true))
+    assert(not siblings:find("import isekai.aliases;", 1, true))
+    assert(not siblings:find("import isekai.reports.detail;", 1, true))
+
+    local no_root = compile("module isekai::combat\ncomponent Combat { require reports::DefeatReport }",
+        {["isekai.reports"] = true})
+    assert(no_root:find("import isekai.reports;", 1, true))
+    assert(not no_root:find("import isekai;", 1, true))
 
     local standalone = compile("module example\ntrait Sample { value: iroha::Children! }")
     assert(standalone:find("import iroha;", 1, true))

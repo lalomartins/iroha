@@ -50,7 +50,7 @@ Add `add_rules("aleph.app", {namespace = "isekai"})` to the application target t
 
 When switching build output directories, use a separate `XMAKE_CONFIGDIR` for each one. Xmake 3.1.2 can otherwise retain module paths from the previous directory in the compilation database.
 
-The transformer runs on the host using Xmake's Lua interpreter. To run it separately from a build, use `xmake lua aleph/rules/aleph/transform.lua input.aleph output.cppm`. In a published SDK, the script is `aleph/transform.lua`. The transformer has no dependency on the Iroha runtime or the target toolchain.
+The transformer runs on the host using Xmake's Lua interpreter. To run it separately from a build, use `xmake lua aleph/rules/aleph/transform.lua input.aleph output.cppm`. It discovers sibling modules from source files next to the input. Supply any module source files in other directories as additional arguments. In a published SDK, the script is `aleph/transform.lua`. The transformer has no dependency on the Iroha runtime or the target toolchain.
 
 Run `xmake test aleph-test/default` for the in-tree smoke app. To exercise the same sources through the published SDK, change to `aleph/tests/sdk`, configure the matching toolchain and mode, and run `xmake test aleph-sdk-test/default`.
 

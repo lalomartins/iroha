@@ -20,19 +20,19 @@ Use `world trait Journal { … }` for a World-scoped contract. The generated C++
 
 ## Imports and type names
 
-`import clockwork` makes `clockwork` a top-level name and emits `import clockwork;` in the C++ partition. The C++ build resolves the imported module. Aleph implicitly imports `iroha` and the current module's top-level module, deduplicates explicit imports, and skips a C++ import of the partition's own primary module.
+`import clockwork` makes `clockwork` a top-level name and emits `import clockwork;` in the C++ partition. Use explicit imports for other top-level modules. Aleph imports `iroha` implicitly and imports the current root interface when present. It skips imports of the partition's own primary module.
 
-The table shows how names resolve in `isekai::journal` with `import clockwork`.
+**Sibling modules are available by default.** Reference a sibling's exported type by its qualified name in an Aleph declaration. The transformer emits the sibling's C++ import when the type is used, so the root module doesn't have to re-export its siblings. This applies to Payload requirements, Trait implementations, and types in fields and signatures.
 
-| Aleph type reference | Resolved name |
+For example, in `module isekai::combat` these references all resolve to `::isekai::encounters::MObDefeatReport` and generate one `import isekai.encounters;`.
+
+| Aleph type reference | Lookup |
 | --- | --- |
-| `clockwork::ui::Button` | `::clockwork::ui::Button` in the imported module |
-| `objects::Name` | `::isekai::objects::Name` when `objects` is unimported |
-| `::objects::Name` | `::isekai::objects::Name` even when `objects` is imported |
-| `isekai::objects::Name` | `::isekai::objects::Name` via the implicit top-level import |
-| `iroha::Children` | `::iroha::Children` via the implicit Iroha import |
+| `encounters::MObDefeatReport` | Under the current root unless `import encounters` makes `encounters` a top-level name |
+| `::encounters::MObDefeatReport` | Under the current root, even when a top-level `encounters` is imported |
+| `isekai::encounters::MObDefeatReport` | Under the explicitly named root |
 
-An imported top-level name takes precedence over a sibling of the same name. In Aleph, a leading `::` starts at the current module's top level. The same resolution rules apply inside type arguments, so `Pair<objects::Name, clockwork::ui::Button>` can contain both sibling and imported types. The imported C++ modules must make the referenced types visible.
+The same rules apply inside type arguments. A qualified name can also name a namespace within an interface, such as `clockwork::ui::Button` exported by the imported `clockwork` module. For types under the current root, Aleph uses the longest matching module name from the target's Aleph sources and C++ interfaces, including Xmake dependencies. If no sibling matches, the type can still be exported by the root interface. The generated imports are ordinary C++ module dependencies and must remain acyclic.
 
 | Aleph | C++ |
 | --- | --- |

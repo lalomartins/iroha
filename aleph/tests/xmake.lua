@@ -3,7 +3,7 @@ target("aleph-test-objects")
     set_default(false)
     add_deps("iroha")
     add_rules("aleph")
-    add_files("objects.aleph", "objects.cppm", {public = true})
+    add_files("objects.aleph", "objects.cppm", "reports.aleph", "reports.cppm", {public = true})
 target_end()
 
 target("aleph-test")

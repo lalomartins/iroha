@@ -14,6 +14,7 @@ import app.generated;
 import iroha;
 import objects;
 import aleph.smoke;
+import aleph.reports;
 
 using aleph::smoke::Entry;
 using aleph::smoke::Counts;
@@ -75,6 +76,8 @@ int main() {
 
     const auto entity = Entity::create();
     const auto& component = entity.add<Entry::Component>();
+    if (!component.shared<aleph::reports::DefeatReport>()
+        || component.shared<aleph::reports::DefeatReport>()->count != 3) return 1;
     if (entity.trait<Counts>() || component.trait<Counts>()) return 1;
     const auto world = World::create();
     world.add<Entry::Component>();

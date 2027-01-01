@@ -73,6 +73,7 @@ component Entry {
     implement Counts
     implement objects::Tagged
     require objects::Name
+    require reports::DefeatReport
     require transient Cache
     own persistent EntryContent
     additional_method(): Float

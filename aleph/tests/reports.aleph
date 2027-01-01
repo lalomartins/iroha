@@ -1,0 +1,5 @@
+module aleph::reports
+
+payload DefeatReport {
+    count = 3
+}

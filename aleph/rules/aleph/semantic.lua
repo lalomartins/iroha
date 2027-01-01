@@ -27,13 +27,16 @@ local function qualified_name(tokens)
     return result
 end
 
-local function resolve_type(syntax, root, imported)
+local function resolve_type(syntax, root, imported, record_module)
     if syntax.kind == "array" then
-        return {kind = "array", element = resolve_type(syntax.element, root, imported), location = syntax.location}
+        return {kind = "array", element = resolve_type(syntax.element, root, imported, record_module),
+            location = syntax.location}
     elseif syntax.kind == "optional" then
-        return {kind = "optional", value = resolve_type(syntax.value, root, imported), location = syntax.location}
+        return {kind = "optional", value = resolve_type(syntax.value, root, imported, record_module),
+            location = syntax.location}
     elseif syntax.kind == "reference" then
-        return {kind = "reference", value = resolve_type(syntax.value, root, imported), location = syntax.location}
+        return {kind = "reference", value = resolve_type(syntax.value, root, imported, record_module),
+            location = syntax.location}
     end
     local result = qualified_name(syntax.parts)
     result.kind = "named"
@@ -42,9 +45,10 @@ local function resolve_type(syntax, root, imported)
         result.locations = table.join({root}, result.locations)
     end
     result.absolute = #result.parts > 1
+    record_module(result.parts)
     result.arguments = {}
     for _, argument in ipairs(syntax.arguments) do
-        result.arguments[#result.arguments + 1] = resolve_type(argument, root, imported)
+        result.arguments[#result.arguments + 1] = resolve_type(argument, root, imported, record_module)
     end
     return result
 end
@@ -87,25 +91,42 @@ local function type_key(type_ref, namespace)
     return name .. "<" .. table.concat(arguments, ",") .. ">"
 end
 
-function main(syntax)
-    local model = {namespace = qualified_name(syntax.module), imports = {}, declarations = {}}
+function main(syntax, modules)
+    local model = {namespace = qualified_name(syntax.module), imports = {}, sibling_imports = {}, declarations = {}}
     local root = syntax.module[1]
     local imported = {}
+    local emitted_imports = {}
     local function import_module(token)
         local name = identifier(token)
-        if imported[name] then return end
         imported[name] = true
+        if emitted_imports[name] then return end
+        emitted_imports[name] = true
         -- A partition cannot import its own primary module.
         if #syntax.module ~= 1 or name ~= root.text then
             model.imports[#model.imports + 1] = token
         end
     end
     import_module({text = "iroha", file = root.file, line = root.line, column = root.column})
-    import_module(root)
+    imported[root.text] = true
+    if not modules or modules[root.text] then import_module(root) end
     for _, token in ipairs(syntax.imports) do import_module(token) end
 
     local declarations = {}
     local namespace = table.concat(model.namespace.parts, "::")
+    local current_module = table.concat(model.namespace.parts, ".")
+    local sibling_imports = {}
+    local function record_module(parts)
+        if parts[1] ~= root.text then return end
+        -- Nested C++ namespaces and types need not have modules of their own.
+        for length = #parts - 1, 2, -1 do
+            local name = table.concat(parts, ".", 1, length)
+            if name == current_module then return end
+            if modules and modules[name] then
+                sibling_imports[name] = true
+                return
+            end
+        end
+    end
     for _, declaration in ipairs(syntax.declarations) do
         local name = identifier(declaration.name)
         local qualified = namespace .. "::" .. name
@@ -118,7 +139,7 @@ function main(syntax)
         declarations[qualified] = kinds
     end
     local function resolve(syntax_type)
-        return resolve_type(syntax_type, root, imported)
+        return resolve_type(syntax_type, root, imported, record_module)
     end
     local function reject_references(type_ref)
         if type_ref.kind == "reference" then
@@ -257,5 +278,7 @@ function main(syntax)
         end
         model.declarations[#model.declarations + 1] = entry
     end
+    model.sibling_imports = table.keys(sibling_imports)
+    table.sort(model.sibling_imports)
     return model
 end

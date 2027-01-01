@@ -11,7 +11,7 @@ target("aleph-test-objects")
     set_kind("static")
     add_packages("iroha")
     add_rules("aleph")
-    add_files("../objects.aleph", "../objects.cppm", {public = true})
+    add_files("../objects.aleph", "../objects.cppm", "../reports.aleph", "../reports.cppm", {public = true})
 target_end()
 
 target("aleph-sdk-test")
