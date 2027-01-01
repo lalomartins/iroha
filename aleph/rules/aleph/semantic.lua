@@ -52,8 +52,20 @@ end
 local inferred_types = {boolean = "Bool", string = "String", integer = "Int", real = "Double"}
 local builtin_types = {
     Bool = true, String = true, Int = true, Long = true, Float = true, Double = true,
-    Text = true, Entity = true, Pair = true, Map = true, MultiMap = true
+    Text = true, Entity = true, WorldTime = true, WorldTimestamp = true,
+    TickerId = true, ObserverId = true, Duration = true, Timestamp = true, Index = true,
+    Pair = true, Map = true, MultiMap = true
 }
+local iroha_builtin_types = {
+    Text = true, Entity = true, WorldTime = true, WorldTimestamp = true,
+    TickerId = true, ObserverId = true
+}
+local function is_builtin(type_ref)
+    if type_ref.kind ~= "named" or #type_ref.arguments > 0 then return false end
+    if not type_ref.absolute then return builtin_types[type_ref.parts[1]] == true end
+    return #type_ref.parts == 2 and type_ref.parts[1] == "iroha"
+        and iroha_builtin_types[type_ref.parts[2]] == true
+end
 
 local function default_value(literal)
     if not literal then return nil end
@@ -144,9 +156,8 @@ function main(syntax)
         if target.kind ~= "named" or #target.arguments > 0 then
             fail(type_ref.location, "reference types must name a Payload")
         end
+        if is_builtin(target) then fail(type_ref.location, "reference types must name a Payload") end
         local name = table.concat(target.parts, "::")
-        local builtin = not target.absolute and builtin_types[target.parts[1]]
-        if builtin then fail(type_ref.location, "reference types must name a Payload") end
         if not target.absolute then name = namespace .. "::" .. name end
         local kinds = declarations[name]
         if kinds and not kinds.payload then

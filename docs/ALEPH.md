@@ -41,6 +41,11 @@ An imported top-level name takes precedence over a sibling of the same name. In 
 | `Int`, `Long` | `std::int32_t`, `std::int64_t` |
 | `Float`, `Double` | `float`, `double` |
 | `Text`, `Entity` | `iroha::Text`, `iroha::Entity` |
+| `WorldTime`, `WorldTimestamp` | `iroha::WorldTime`, `iroha::WorldTimestamp` |
+| `TickerId`, `ObserverId` | `iroha::TickerId`, `iroha::ObserverId` |
+| `Duration` | `std::chrono::duration<double, std::milli>` |
+| `Timestamp` | `std::chrono::sys_time<Duration>` |
+| `Index` | `std::size_t` |
 | `Pair<A, B>` | `std::pair<A, B>` |
 | `Map<K, V>` | `std::map<K, V>` |
 | `MultiMap<K, V>` | `std::multimap<K, V>` |
@@ -76,7 +81,7 @@ component Entry {
 }
 ```
 
-Payload fields accept string, Bool, integer, and real defaults. A field with a type and no literal default is value-initialized. A literal without a type annotation infers `String`, `Bool`, `Int`, or `Double`. A string default on an explicitly typed `Text` field becomes literal text.
+Payload fields accept string, Bool, integer, and real defaults. A field with a type and no literal default is value-initialized. A literal without a type annotation infers `String`, `Bool`, `Int`, or `Double`. A string default on an explicitly typed `Text` field becomes literal text. `Duration` and `WorldTime` fields accept numeric defaults; `Index`, `TickerId`, and `ObserverId` accept non-negative integer defaults. `Timestamp` and `WorldTimestamp` fields are value-initialized.
 
 Use `require` for shared Payloads and `own` for Component-owned Payloads. Requirements are persistent by default, and `persistent` spells out that default. `transient` is recorded in the compiler's semantic model. All three forms use ordinary CAT Payload storage today.
 

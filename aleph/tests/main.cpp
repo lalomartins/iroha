@@ -1,3 +1,5 @@
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -29,6 +31,14 @@ static_assert(std::is_same_v<decltype(EntryContent::groups), std::multimap<std::
 static_assert(std::is_same_v<decltype(EntryContent::optional_foo), std::optional<std::int32_t>>);
 static_assert(std::is_same_v<decltype(EntryContent::optional_bar), std::optional<std::vector<Text>>>);
 static_assert(std::is_same_v<decltype(EntryContent::optional_qux), std::vector<std::optional<Text>>>);
+static_assert(std::is_same_v<decltype(EntryContent::elapsed), std::chrono::duration<double, std::milli>>);
+static_assert(std::is_same_v<decltype(EntryContent::moment),
+    std::chrono::sys_time<std::chrono::duration<double, std::milli>>>);
+static_assert(std::is_same_v<decltype(EntryContent::cursor), std::size_t>);
+static_assert(std::is_same_v<decltype(EntryContent::world_elapsed), WorldTime>);
+static_assert(std::is_same_v<decltype(EntryContent::world_moment), WorldTimestamp>);
+static_assert(std::is_same_v<decltype(EntryContent::ticker_id), TickerId>);
+static_assert(std::is_same_v<decltype(EntryContent::observer_id), ObserverId>);
 static_assert(std::is_same_v<decltype(std::declval<Qualification>().optional_text.get()), std::optional<Text>>);
 static_assert(std::is_same_v<decltype(std::declval<Qualification>().optional_list.get()),
     std::optional<std::span<const Text>>>);

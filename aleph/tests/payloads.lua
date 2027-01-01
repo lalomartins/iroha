@@ -99,6 +99,57 @@ payload Content {
         "::std::optional<::iroha::Text> text{::iroha::Text{::iroha::TextLiteral{::std::string{\"Note\", 4}}}};",
         1, true))
 
+    local primitives = analyze([[
+module example
+trait Clock {
+    elapsed: Duration!
+    moment: Timestamp!
+    cursor: Index!
+    world_elapsed: WorldTime
+    world_moment: WorldTimestamp!
+    ticker: TickerId!
+    observer: ObserverId!
+    schedule(delay: Duration, at: Timestamp): TickerId
+}
+payload Sample {
+    elapsed: Duration
+    moment: Timestamp
+    cursor: Index
+    world_elapsed: WorldTime
+    world_moment: WorldTimestamp
+    ticker: TickerId
+    observer: ObserverId
+    timeout: Duration = 5
+    offset: Duration? = 1.5
+    count: Index = 2
+}
+]])
+    local primitives_output = cpp(primitives)
+    assert(primitives_output:find("#include <chrono>", 1, true))
+    assert(primitives_output:find("#include <cstddef>", 1, true))
+    local duration = "::std::chrono::duration<double, ::std::milli>"
+    local timestamp = "::std::chrono::sys_time<" .. duration .. ">"
+    assert(primitives_output:find(duration .. " get_elapsed()", 1, true))
+    assert(primitives_output:find(timestamp .. " get_moment()", 1, true))
+    assert(primitives_output:find("::std::size_t get_cursor()", 1, true))
+    assert(primitives_output:find("::iroha::WorldTime get_world_elapsed()", 1, true))
+    assert(primitives_output:find("::iroha::WorldTimestamp get_world_moment()", 1, true))
+    assert(primitives_output:find("::iroha::TickerId get_ticker()", 1, true))
+    assert(primitives_output:find("::iroha::ObserverId get_observer()", 1, true))
+    assert(primitives_output:find(
+        "::iroha::TickerId schedule(" .. duration .. " delay, " .. timestamp .. " at) const;",
+        1, true))
+    assert(primitives_output:find(duration .. " elapsed{};", 1, true))
+    assert(primitives_output:find(timestamp .. " moment{};", 1, true))
+    assert(primitives_output:find("::std::size_t cursor{};", 1, true))
+    assert(primitives_output:find("::iroha::WorldTime world_elapsed{};", 1, true))
+    assert(primitives_output:find("::iroha::WorldTimestamp world_moment{};", 1, true))
+    assert(primitives_output:find("::iroha::TickerId ticker{};", 1, true))
+    assert(primitives_output:find("::iroha::ObserverId observer{};", 1, true))
+    assert(primitives_output:find(duration .. " timeout{5};", 1, true))
+    assert(primitives_output:find("::std::optional<" .. duration .. "> offset{1.5};", 1, true))
+    assert(primitives_output:find("::std::size_t count{2};", 1, true))
+
     local factories = analyze([[
 module example
 payload Content { unlocked = false }
@@ -152,6 +203,13 @@ component Standalone {
     rejects("payload P { value: P }", "cyclic by-value Payload reference")
     rejects("payload P { value: P? }", "cyclic by-value Payload reference")
     rejects("payload P { value: Int? = \"nope\" }", "literal default does not match the field type")
+    rejects("payload P { value: Duration = \"nope\" }", "literal default does not match the field type")
+    rejects("payload P { value: Index = 1.5 }", "literal default does not match the field type")
+    rejects("payload P { value: Index = -1 }", "integer default is out of range for Index")
+    rejects("payload P { value: Timestamp = 1 }", "literal default does not match the field type")
+    rejects("payload P {} trait T { consume(value: &WorldTime) }", "reference types must name a Payload")
+    rejects("payload P {} trait T { consume(value: &iroha::WorldTime) }",
+        "reference types must name a Payload")
     rejects("component C {} trait T { value: C? }", "Component types cannot appear")
     rejects("component C { factory make() factory make() }", "duplicate member 'make'")
     rejects("component C { make() factory make() }", "duplicate member 'make'")

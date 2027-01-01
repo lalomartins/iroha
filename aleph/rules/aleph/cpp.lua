@@ -1,3 +1,4 @@
+local duration_type = "::std::chrono::duration<double, ::std::milli>"
 local builtin_types = {
     Bool = "bool",
     String = "::std::string",
@@ -7,6 +8,13 @@ local builtin_types = {
     Double = "double",
     Text = "::iroha::Text",
     Entity = "::iroha::Entity",
+    WorldTime = "::iroha::WorldTime",
+    WorldTimestamp = "::iroha::WorldTimestamp",
+    TickerId = "::iroha::TickerId",
+    ObserverId = "::iroha::ObserverId",
+    Duration = duration_type,
+    Timestamp = "::std::chrono::sys_time<" .. duration_type .. ">",
+    Index = "::std::size_t",
     Pair = "::std::pair",
     Map = "::std::map",
     MultiMap = "::std::multimap"
@@ -108,13 +116,17 @@ local function cpp_default(field)
     local name = ref.kind == "named" and not ref.absolute and ref.parts[1]
     local type_name = cpp_type(ref, true)
     local text = type_name == "::iroha::Text"
+    local id = name == "Index" or name == "TickerId" or name == "ObserverId"
+    local duration = name == "Duration" or name == "WorldTime"
     local scalar = name == "Bool" or name == "String" or name == "Int" or name == "Long"
-        or name == "Float" or name == "Double" or text
+        or name == "Float" or name == "Double" or id or duration or text
     local matches = (literal.kind == "string" and (name == "String" or text))
         or (literal.kind == "boolean" and name == "Bool")
         or ((literal.kind == "integer" or literal.kind == "real") and (name == "Float" or name == "Double"))
-        or (literal.kind == "integer" and (name == "Int" or name == "Long"))
-    if (scalar and not matches) or ref.kind == "array" or name == "Map" or name == "MultiMap" or name == "Pair" then
+        or (literal.kind == "integer" and (name == "Int" or name == "Long" or id))
+        or ((literal.kind == "integer" or literal.kind == "real") and duration)
+    if (scalar and not matches) or ref.kind == "array" or name == "Map" or name == "MultiMap"
+        or name == "Pair" or name == "Timestamp" or name == "WorldTimestamp" then
         fail(literal.location, "literal default does not match the field type")
     end
     local expression, braced
@@ -150,6 +162,8 @@ local function cpp_default(field)
         elseif name == "Float" or name == "Double" then
             if suffix == "" then number = number .. ".0" end
             if name == "Float" then number = number .. "f" end
+        elseif sign == "-" and (name == "Index" or name == "TickerId" or name == "ObserverId") then
+            fail(literal.location, "integer default is out of range for " .. name)
         end
         expression = number
         braced = "{" .. number .. "}"
@@ -225,6 +239,8 @@ function main(model)
     local out = {"module;", ""}
     local function line(text) out[#out + 1] = text or "" end
     if #model.declarations > 0 then
+        line("#include <chrono>")
+        line("#include <cstddef>")
         line("#include <cstdint>")
         line("#include <map>")
         line("#include <optional>")

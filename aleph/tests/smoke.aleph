@@ -51,6 +51,13 @@ payload EntryContent {
     optional_qux: Text?[]
     optional_default: Int? = 7
     optional_text: Text? = "Note"
+    elapsed: Duration
+    moment: Timestamp
+    cursor: Index
+    world_elapsed: WorldTime
+    world_moment: WorldTimestamp
+    ticker_id: TickerId
+    observer_id: ObserverId
 }
 
 payload EntryStats {
