@@ -39,8 +39,10 @@ int main() {
         },
         .shared = {require_payload<Name>()},
         .owned = {require_payload<GreetingCount>()},
-        .initializer = [](const Component& self) {
-            self.call<&Greeter::greet>();
+        .on = {
+            .initialize = [](const Component& self) {
+                self.call<&Greeter::greet>();
+            },
         },
         .implements = {implement<Greeting>().bind<&Greeting::greet, &Greeter::greet>()},
     });

@@ -21,7 +21,9 @@ void implement_module() {
                 self.add<Catalog>(iroha::owned(Stamp{visits}));
             },
         },
-        .initializer = [](const iroha::Component& self) { ++self.get<Stamp>()->visits; },
+        .on = {
+            .initialize = [](const iroha::Component& self) { ++self.get<Stamp>()->visits; },
+        },
     });
 }
 

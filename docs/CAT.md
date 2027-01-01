@@ -75,9 +75,11 @@ define(ComponentDefinition<Greeter>{
     },
     .shared = {require_payload<Name>()},
     .owned = {require_payload<GreetingCount>()},
-    .initializer = [](const Component& self) {
-        component_behaviors<Greeter>().greet(self);
-    }
+    .on = {
+        .initialize = [](const Component& self) {
+            component_behaviors<Greeter>().greet(self);
+        },
+    },
 });
 ```
 
@@ -92,7 +94,7 @@ The distinction determines the storage key used in each payload's table.
 
 Components requiring owned payloads receive unique 64-bit component IDs when instantiated. The `Component::id()` accessor returns an optional ID, which is empty for components with only shared payloads or no payloads.
 
-The optional initializer runs once per component creation, after all required payloads are available and the instance is registered. Here it invokes `greet` to print the initial greeting.
+The optional `on.initialize` Behavior runs once per component creation, after all required payloads are available and the instance is registered. Here it invokes `greet` to print the initial greeting. A definition can also supply `on.destroy`, which runs before the component is removed or its entity is destroyed while its payloads are still available. `on.load` and `on.unload` are lifecycle hooks for persistence integration.
 
 The second component can mutate the same `Name` payload.
 
@@ -166,7 +168,7 @@ entity.add<Greeter>();
 
 Destroying the `Greeter` removes its owned `GreetingCount`. The shared `Name` remains on the entity even when no component requires it. The new `Greeter` receives a new component ID and a fresh count, and it reuses the existing name.
 
-The new component's initializer triggers the final greeting.
+The new component's initialize Behavior triggers the final greeting.
 
 ```text
 Hello, Iroha! (greeting 1)
@@ -510,9 +512,9 @@ When a factory already has values for a component's owned payloads, pass them to
 entity.add<Inventory>(owned(std::move(contents)), owned(Capacity{20}));
 ```
 
-Declare both types in `Inventory`'s `.owned` requirements. Iroha matches arguments by type in any order and uses the declared constructors for omitted requirements. Supplying a duplicate type or a type outside `.owned` raises `std::invalid_argument`. Move-only values are supported. The initializer sees all payloads through `self.get<T>()`.
+Declare both types in `Inventory`'s `.owned` requirements. Iroha matches arguments by type in any order and uses the declared constructors for omitted requirements. Supplying a duplicate type or a type outside `.owned` raises `std::invalid_argument`. Move-only values are supported. The initialize Behavior sees all payloads through `self.get<T>()`.
 
-If the initializer throws, Iroha removes the component and the payloads created for that attempt. Existing shared payloads survive. Values moved into `owned(...)` are consumed even if creation fails.
+If initialize throws, Iroha removes the component and the payloads created for that attempt. Existing shared payloads survive. Values moved into `owned(...)` are consumed even if creation fails.
 
 `require_payload<T>()` default-constructs `T` when a component requires a missing payload. For types needing specific constructor arguments, supply a factory that returns a `std::unique_ptr<T>`.
 
@@ -531,7 +533,7 @@ auto settings = require_payload<Settings>([] {
 
 Use `settings` in either a component definition's `shared` or `owned` vector, depending on its intended lifetime. The factory allows Iroha to construct objects in their final storage, including types that cannot be copied or moved. If component creation fails, Iroha destroys the payloads created during that attempt and preserves previously existing shared payloads.
 
-An initializer that throws also removes its component instance and newly constructed payloads. Side effects it performs on existing data or other entities remain the caller's responsibility.
+An initialize Behavior that throws also removes its component instance and newly constructed payloads. Side effects it performs on existing data or other entities remain the caller's responsibility.
 
 ## API reference
 

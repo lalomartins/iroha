@@ -71,8 +71,13 @@ void implement_module() {
                 self.add<Entry::Component>(owned(std::move(content)));
             },
         },
-        .initializer = [](const Component& self) {
-            self.get<EntryContent>()->counts.emplace("initial", 1);
+        .on = {
+            .initialize = [](const Component& self) {
+                self.get<EntryContent>()->counts.emplace("initial", 1);
+            },
+            .destroy = [](const Component& self) {
+                self.get<EntryContent>()->calls += 100;
+            },
         },
     });
 }

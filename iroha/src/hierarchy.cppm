@@ -85,28 +85,32 @@ void register_hierarchy() {
     define(ComponentDefinition<ChildOf>{.shared = {require_payload<Parent>()}});
     define(ComponentDefinition<ParentOf>{
         .shared = {require_payload<Children>()},
-        .initializer = [](const Component& self) {
-            if (const auto* wrapped = self.shared<Child>()) {
-                // Allocate storage before removing the previous representation.
-                if (wrapped->entity) self.shared<Children>()->entities.push_back(wrapped->entity);
-                self.entity().remove<WrapperOf>();
-                erase_shared_payload(self.entity(), typeid(Child));
-            }
-        }
+        .on = {
+            .initialize = [](const Component& self) {
+                if (const auto* wrapped = self.shared<Child>()) {
+                    // Allocate storage before removing the previous representation.
+                    if (wrapped->entity) self.shared<Children>()->entities.push_back(wrapped->entity);
+                    self.entity().remove<WrapperOf>();
+                    erase_shared_payload(self.entity(), typeid(Child));
+                }
+            },
+        },
     });
     define(ComponentDefinition<WrapperOf>{
         .shared = {require_payload<Child>()},
-        .initializer = [](const Component& self) {
-            if (const auto* children = self.shared<Children>()) {
-                if (children->entities.size() > 1) {
-                    throw std::invalid_argument("A wrapper can have at most one child");
+        .on = {
+            .initialize = [](const Component& self) {
+                if (const auto* children = self.shared<Children>()) {
+                    if (children->entities.size() > 1) {
+                        throw std::invalid_argument("A wrapper can have at most one child");
+                    }
+                    self.shared<Child>()->entity = children->entities.empty()
+                        ? Entity::None : children->entities.front();
+                    self.entity().remove<ParentOf>();
+                    erase_shared_payload(self.entity(), typeid(Children));
                 }
-                self.shared<Child>()->entity = children->entities.empty()
-                    ? Entity::None : children->entities.front();
-                self.entity().remove<ParentOf>();
-                erase_shared_payload(self.entity(), typeid(Children));
-            }
-        }
+            },
+        },
     });
 }
 

@@ -360,17 +360,21 @@ void seeded_owned_payloads() {
     define(ComponentDefinition<Seeded>{
         .shared = {require_payload<Shared>()},
         .owned = {require_payload<int>(), require_payload<MoveOnly>()},
-        .initializer = [](const Component& self) {
-            if (*self.get<MoveOnly>()) check(**self.get<MoveOnly>() == 42, "Initializer missed move-only seed");
-            ++*self.get<int>();
+        .on = {
+            .initialize = [](const Component& self) {
+                if (*self.get<MoveOnly>()) check(**self.get<MoveOnly>() == 42, "Initializer missed move-only seed");
+                ++*self.get<int>();
+            },
         }
     });
     define(ComponentDefinition<SeededFailure>{
         .shared = {require_payload<Shared>(), require_payload<NewShared>()},
         .owned = {require_payload<std::shared_ptr<int>>()},
-        .initializer = [](const Component& self) {
-            check(**self.get<std::shared_ptr<int>>() == 7, "Initializer missed rollback seed");
-            throw std::domain_error("initializer failed");
+        .on = {
+            .initialize = [](const Component& self) {
+                check(**self.get<std::shared_ptr<int>>() == 7, "Initializer missed rollback seed");
+                throw std::domain_error("initializer failed");
+            },
         }
     });
     const auto entity = Entity::create();
@@ -400,17 +404,21 @@ void component_initializers() {
     define(ComponentDefinition<Initialized>{
         .shared = {require_payload<Shared>()},
         .owned = {require_payload<Owned>([] { return std::make_unique<Owned>(5); })},
-        .initializer = [](const Component& self) {
-            check(find_component<Initialized>(self.entity()) == &self, "Initializer cannot find its instance");
-            check(self.get<Owned>() && self.shared<Shared>(), "Initializer ran before payload construction");
-            self.get<Owned>()->value++;
-            self.shared<Shared>()->text += "init";
+        .on = {
+            .initialize = [](const Component& self) {
+                check(find_component<Initialized>(self.entity()) == &self, "Initializer cannot find its instance");
+                check(self.get<Owned>() && self.shared<Shared>(), "Initializer ran before payload construction");
+                self.get<Owned>()->value++;
+                self.shared<Shared>()->text += "init";
+            },
         }
     });
     define(ComponentDefinition<BadInitializer>{
         .shared = {require_payload<Shared>(), require_payload<NewShared>()},
         .owned = {require_payload<Owned>([] { return std::make_unique<Owned>(1); })},
-        .initializer = [](const Component&) { throw std::runtime_error("initializer failed"); }
+        .on = {
+            .initialize = [](const Component&) { throw std::runtime_error("initializer failed"); },
+        }
     });
     Entity entity = create_entity();
     create_payload<Shared>(entity, "existing");
@@ -426,6 +434,76 @@ void component_initializers() {
     check(second.get<Owned>()->value == 6 && get<Shared>(entity)->text == "existinginitinit",
         "Initializer did not run on recreation");
     destroy_entity(entity);
+}
+
+void component_lifecycles() {
+    struct Lifecycle {
+        Behavior<void(const Component&)> ping;
+    };
+    struct LifecycleState {
+        int initialized = 0;
+        int destroyed = 0;
+    };
+    struct ThrowingDestroy {};
+    int initialized = 0;
+    int destroyed = 0;
+    define(ComponentDefinition<Lifecycle>{
+        .shared = {require_payload<Shared>()},
+        .owned = {
+            require_payload<Owned>([] { return std::make_unique<Owned>(11); }),
+            require_payload<LifecycleState>(),
+        },
+        .on = {
+            .initialize = [&](const Component& self) {
+                check(find_component<Lifecycle>(self.entity()) == &self,
+                    "Lifespan initialize did not see its registered instance");
+                check(self.get<Owned>() && self.get<LifecycleState>() && self.shared<Shared>(),
+                    "Lifespan initialize missed payloads");
+                ++self.get<LifecycleState>()->initialized;
+                ++initialized;
+            },
+            .destroy = [&](const Component& self) {
+                check(find_component<Lifecycle>(self.entity()) == &self,
+                    "Lifespan destroy did not see its registered instance");
+                check(self.get<Owned>() && self.get<LifecycleState>() && self.shared<Shared>(),
+                    "Lifespan destroy ran after payload destruction");
+                check(!self.entity().remove<Lifecycle>(), "Recursive component removal succeeded");
+                check(!self.entity().destroy(), "Recursive entity destruction succeeded");
+                ++self.get<LifecycleState>()->destroyed;
+                ++destroyed;
+            },
+            .load = [](const Component&) {},
+            .unload = [](const Component&) {},
+        },
+    });
+    define(ComponentDefinition<ThrowingDestroy>{
+        .owned = {require_payload<Owned>([] { return std::make_unique<Owned>(3); })},
+        .on = {
+            .destroy = [](const Component& self) {
+                check(self.get<Owned>() != nullptr, "Destroy hook missed its owned payload");
+                throw std::runtime_error("lifespan destroy failed");
+            },
+        },
+    });
+    const auto* definition = find_component_definition<Lifecycle>();
+    check(definition && definition->on.initialize && definition->on.destroy
+        && definition->on.load && definition->on.unload, "Lifespan behaviors were not registered");
+
+    const int owned_live = Owned::live;
+    Entity entity = create_entity();
+    create_payload<Shared>(entity, "entity");
+    const auto& first = create_component<Lifecycle>(entity);
+    check(initialized == 1 && destroyed == 0 && first.get<Owned>()->value == 11
+        && first.get<LifecycleState>()->initialized == 1, "Lifespan initialize did not run");
+    check(destroy_component<Lifecycle>(entity) && initialized == 1 && destroyed == 1
+        && !find_component<Lifecycle>(entity) && get<Shared>(entity)->text == "entity"
+        && Owned::live == owned_live, "Lifespan destroy did not run before payload removal");
+
+    create_component<Lifecycle>(entity);
+    create_component<ThrowingDestroy>(entity);
+    expect_throw<std::runtime_error>([&] { entity.destroy(); });
+    check(!entity.is_alive() && destroyed == 2 && Owned::live == owned_live
+        && find_component<ThrowingDestroy>(entity) == nullptr, "Failed destroy left entity state behind");
 }
 
 struct ObservableState {
@@ -1480,7 +1558,7 @@ void verify_traits() {
                 .write = [](const Component& self, int value) { *self.get<int>() = value; },
             },
             .owned = {require_payload<int>([] { return std::make_unique<int>(Initial); })},
-            .initializer = std::move(initializer),
+            .on = {.initialize = std::move(initializer)},
             .implements = {implement<CounterTrait>()
                 .bind<&CounterTrait::read, &Counter::read>()
                 .template bind<&CounterTrait::increment, &Counter::increment>()
@@ -1538,6 +1616,7 @@ int main() {
         failed_creation();
         payload_requirements();
         component_initializers();
+        component_lifecycles();
         seeded_owned_payloads();
         observe_owned_payloads();
         observable_hierarchy();

@@ -63,7 +63,7 @@ void implement_module() {
 
 Declare Component factories with `factory name(params...)`. Each factory name must be unique and maps to an `iroha::Factory` static member on the Component (standalone) or paired Trait. Calling the static Factory creates an Entity; use `.apply(entity, ...)` to populate an existing Entity. Supply backing lambdas in the Implementation's `.factories` group; each lambda takes the target `Entity` followed by the declared parameters, like `iroha::Factory::build`.
 
-Within a Trait group, put method bodies in `.behaviors`, getters in `.get`, and setters in `.set`. Use declaration order for C++ designated initializers within each group. Trait group names use the final segment of the Trait name, with numeric suffixes such as `_2` for collisions. Use the top-level `.initializer` for per-instance setup after Payload construction.
+Within a Trait group, put method bodies in `.behaviors`, getters in `.get`, and setters in `.set`. Use declaration order for C++ designated initializers within each group. Trait group names use the final segment of the Trait name, with numeric suffixes such as `_2` for collisions. Use the top-level `.on` lifetime group for `initialize` (after Payload construction), `destroy` (before removal and payload teardown), and the persistence hooks `load` and `unload`.
 
 A same-name pair is optional. In this example, use `entity.trait<Entry>()` for the Trait and `entity.add<Entry::Component>()` for the Component. A differently named Component such as `EntryComp` generates a top-level C++ type. Aleph Properties and Behavior signatures can refer to Traits. Component types are reserved for implementation and construction.
 
@@ -75,6 +75,6 @@ A same-name pair is optional. In this example, use `entity.trait<Entry>()` for t
 
 ## Native C++ Components
 
-Handwritten contracts still use `iroha::define(iroha::ComponentDefinition<C>{...})`. Specify `.behaviors`, `.shared`, `.owned`, `.initializer`, and `.implements` as needed. A native Trait derives from `iroha::Trait<T>`. Forward methods with `call<&T::method>(...)` and bind them with `iroha::implement<T>().bind<&T::method, &C::behavior>()` in `.implements`. Declare `iroha::Property<Value, &T::get_value>{*this}` for read-only Properties and add a setter as the third template argument for writable ones. A native requirement can use `require_payload<T>(factory)` with a factory returning `std::unique_ptr<T>`.
+Handwritten contracts still use `iroha::define(iroha::ComponentDefinition<C>{...})`. Specify `.behaviors`, `.shared`, `.owned`, `.on`, and `.implements` as needed. A native Trait derives from `iroha::Trait<T>`. Forward methods with `call<&T::method>(...)` and bind them with `iroha::implement<T>().bind<&T::method, &C::behavior>()` in `.implements`. Declare `iroha::Property<Value, &T::get_value>{*this}` for read-only Properties and add a setter as the third template argument for writable ones. A native requirement can use `require_payload<T>(factory)` with a factory returning `std::unique_ptr<T>`.
 
 For working module and SDK examples, see [the source index](source-index.md).

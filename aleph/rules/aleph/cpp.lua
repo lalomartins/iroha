@@ -378,7 +378,7 @@ function main(model)
         local occupied = {
             Implementation = true, aleph_install = true, aleph_component_contract = true, [class_name] = true
         }
-        local implementation_names = {behaviors = true, initializer = true, factories = true}
+        local implementation_names = {behaviors = true, factories = true, on = true}
         local implementations = {}
         local groups, assignments = {}, {}
         local function field_name(field, location)
@@ -448,7 +448,7 @@ function main(model)
             end
             line("        } factories;")
         end
-        line("        ::iroha::Behavior<void(const ::iroha::Component&)> initializer;")
+        line("        ::iroha::Component::Lifetime on;")
         line("    };")
         line()
         line("    static void aleph_install(Implementation input);")
@@ -469,7 +469,7 @@ function main(model)
             "        .behaviors = {\n" .. table.concat(assignments, "\n") .. "\n        },",
             "        .shared = {" .. table.concat(shared, ", ") .. "},",
             "        .owned = {" .. table.concat(owned, ", ") .. "},",
-            "        .initializer = ::std::move(input.initializer),",
+            "        .on = ::std::move(input.on),",
             "        .implements = {" .. table.concat(implementations, ", ") .. "},",
             "    });",
         }

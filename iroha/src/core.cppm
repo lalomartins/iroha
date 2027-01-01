@@ -139,6 +139,13 @@ private:
 
 class Component {
 public:
+    struct Lifetime {
+        Behavior<void(const Component&)> initialize;
+        Behavior<void(const Component&)> destroy;
+        Behavior<void(const Component&)> load;
+        Behavior<void(const Component&)> unload;
+    };
+
     Component(Entity entity, std::type_index type, std::optional<ComponentId> id)
         : entity_(entity), type_(type), id_(id) {}
 
@@ -435,7 +442,7 @@ struct ComponentDefinition {
     Contract behaviors;
     std::vector<RequiredPayload> shared;
     std::vector<RequiredPayload> owned;
-    Behavior<void(const Component&)> initializer;
+    Component::Lifetime on;
     std::vector<TraitImplementation> implements;
 };
 
@@ -768,7 +775,7 @@ struct Definition {
     std::shared_ptr<const void> definition;
     const std::vector<RequiredPayload>* shared;
     const std::vector<RequiredPayload>* owned;
-    const Behavior<void(const Component&)>* initializer;
+    const Component::Lifetime* on;
     const std::vector<TraitImplementation>* traits;
 };
 
@@ -797,6 +804,7 @@ struct ComponentKeyOrder {
 struct ComponentInstance {
     Component component;
     std::shared_ptr<const void> trait_lifetime;
+    bool destroying = false;
 };
 std::map<ComponentKey, ComponentInstance, ComponentKeyOrder> components;
 
@@ -917,6 +925,11 @@ const void* find_component_definition(std::type_index type) {
     return entry == definitions().end() ? nullptr : entry->second.definition.get();
 }
 
+const Component::Lifetime* component_lifetime(std::type_index type) {
+    auto entry = definitions().find(type);
+    return entry == definitions().end() ? nullptr : entry->second.on;
+}
+
 void erase_owned_observers(Entity entity, ComponentId id) {
     if (auto* observers = static_cast<Observers*>(get_payload(entity, typeid(Observers), std::nullopt))) {
         std::erase_if(observers->entries, [id](const auto& entry) { return entry->component_id == id; });
@@ -982,8 +995,8 @@ const Component& create_component(Entity entity, std::type_index type,
         if (!inserted) {
             throw std::logic_error("Entity already has this Component");
         }
-        if (*definition.initializer) {
-            (*definition.initializer)(entry.first->second.component);
+        if (definition.on && definition.on->initialize) {
+            definition.on->initialize(entry.first->second.component);
         }
         return components.at({entity, type}).component;
     } catch (...) {
@@ -1008,14 +1021,29 @@ const Component* find_component(Entity entity, std::type_index type) {
 
 bool destroy_component(Entity entity, std::type_index type) {
     auto entry = components.find({entity, type});
-    if (entry == components.end()) {
+    if (entry == components.end() || entry->second.destroying) {
         return false;
     }
-    if (auto id = entry->second.component.id()) {
-        erase_owned_observers(entity, *id);
-        erase_payloads(entity, id);
+    entry->second.destroying = true;
+    std::exception_ptr failure;
+    if (const auto* on = component_lifetime(type); on && on->destroy) {
+        try {
+            on->destroy(entry->second.component);
+        } catch (...) {
+            failure = std::current_exception();
+        }
     }
-    components.erase(entry);
+    auto current = components.find({entity, type});
+    if (current != components.end()) {
+        if (auto id = current->second.component.id()) {
+            erase_owned_observers(entity, *id);
+            erase_payloads(entity, id);
+        }
+        components.erase(current);
+    }
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
     return true;
 }
 
@@ -1181,6 +1209,32 @@ bool destroy_entity(Entity entity) {
     if (!is_alive(entity)) {
         return false;
     }
+    for (auto entry = detail::components.lower_bound(entity);
+         entry != detail::components.end() && entry->first.first == entity; ++entry) {
+        if (entry->second.destroying) {
+            return false;
+        }
+    }
+    std::exception_ptr failure;
+    for (;;) {
+        auto entry = detail::components.lower_bound(entity);
+        while (entry != detail::components.end() && entry->first.first == entity
+            && entry->second.destroying) {
+            ++entry;
+        }
+        if (entry == detail::components.end() || entry->first.first != entity) {
+            break;
+        }
+        try {
+            detail::destroy_component(entity, entry->first.second);
+        } catch (...) {
+            if (!failure) failure = std::current_exception();
+        }
+    }
+    if (!is_alive(entity)) {
+        if (failure) std::rethrow_exception(failure);
+        return true;
+    }
     auto notify_hierarchy = detail::detach_hierarchy(entity);
     std::erase_if(detail::components, [entity](const auto& entry) {
         return entry.first.first == entity;
@@ -1196,6 +1250,9 @@ bool destroy_entity(Entity entity) {
         }
     }
     notify_hierarchy();
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
     return true;
 }
 
@@ -1243,7 +1300,7 @@ void define(ComponentDefinition<Contract> definition) {
     auto stored = std::shared_ptr<const ComponentDefinition<Contract>>(
         new ComponentDefinition<Contract>(std::move(definition)));
     detail::register_definition(typeid(Contract), {
-        stored, &stored->shared, &stored->owned, &stored->initializer, &stored->implements
+        stored, &stored->shared, &stored->owned, &stored->on, &stored->implements
     });
 }
 
@@ -2134,7 +2191,11 @@ void register_builtins() {
             .ticker = subscribe_clock_ticker,
         },
         .owned = {require_payload<WorldClockState>(), require_payload<ClockSchedule>()},
-        .initializer = [](const Component& self) { self.get<ClockSchedule>()->owner = self.entity(); },
+        .on = {
+            .initialize = [](const Component& self) {
+                self.get<ClockSchedule>()->owner = self.entity();
+            },
+        },
         .implements = {implement<WorldClock>()
             .bind<&WorldClock::now, &WorldClockComponent::now>()
             .bind<&WorldClock::get_timestamp, &WorldClockComponent::timestamp>()

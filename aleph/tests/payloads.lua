@@ -132,6 +132,8 @@ component Standalone {
         "::iroha::Behavior<bool(const ::iroha::Component&, ::example::Content)> consume;",
         1, true))
     assert(factory_output:find("} factories;", 1, true))
+    assert(factory_output:find("::iroha::Component::Lifetime on;", 1, true))
+    assert(factory_output:find(".on = ::std::move(input.on),", 1, true))
     assert(factory_output:find(
         "inline ::iroha::Factory<::iroha::Entity, ::std::string, ::example::Content> Entry::create;",
         1, true))
