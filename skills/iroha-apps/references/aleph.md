@@ -26,6 +26,8 @@ Methods take named parameters (`find(name: String): Entity`). Omit the return ty
 
 Definitions use unqualified names in the current namespace. Sibling modules are available by default. In `game::journal`, write `objects::Name`, `::objects::Name`, or `game::objects::Name` to use a type from a sibling. Aleph finds the sibling among the target's module sources and Xmake dependencies and generates `import game.objects;`. Use explicit imports such as `import parlay` for external top-level modules and their application initialization hooks. An explicitly imported top-level `objects` takes precedence over an unprefixed `objects::Name`; the other two spellings still select the sibling. Generated C++ module dependencies must be acyclic.
 
+Aleph Payloads get field-by-field equality when every field supports it. Non-comparable fields disable generated equality even inside arrays, optionals, pairs, maps, or multimaps. Iroha uses this equality to suppress redundant state notifications from `set()` and `update()`.
+
 Use `world trait Journal { … }` for a contract provided by a World. The generated type derives from `iroha::WorldTrait<Journal>`. Implement and bind it like any other Trait. Install its provider on the World so callers can use `entity.trait<Journal>()` or `self.trait<Journal>()` from World members.
 
 ```cpp

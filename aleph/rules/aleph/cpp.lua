@@ -240,6 +240,7 @@ function main(model)
     local function line(text) out[#out + 1] = text or "" end
     if #model.declarations > 0 then
         line("#include <chrono>")
+        line("#include <concepts>")
         line("#include <cstddef>")
         line("#include <cstdint>")
         line("#include <map>")
@@ -282,11 +283,30 @@ function main(model)
     line()
 
     for _, payload in ipairs(payload_order(payloads, namespace)) do
+        local owner = "::" .. namespace .. "::" .. payload.name
         line("struct " .. payload.name .. " {")
+        local fields, comparisons = {}, {}
         for _, field in ipairs(payload.members) do
             cpp_identifier(field.name, field.location)
             if field.name == payload.name then fail(field.location, "field matches its Payload name") end
             line("    " .. cpp_type(field.type, true) .. " " .. field.name .. cpp_default(field) .. ";")
+            fields[#fields + 1] = "decltype(" .. field.name .. ")"
+            comparisons[#comparisons + 1] = "static_cast<bool>(left." .. field.name ..
+                " == right." .. field.name .. ")"
+        end
+        line()
+        line("    friend auto aleph_equality_fields(" .. payload.name .. "*) ->")
+        line("        ::iroha::detail::AlephEqualityFields<" .. table.concat(fields, ", ") .. ">;")
+        line()
+        line("    template <typename AlephSelf>")
+        line("        requires ::std::same_as<AlephSelf, " .. owner ..
+            "> && (::iroha::detail::aleph_payload_comparable<AlephSelf>())")
+        if #fields == 0 then
+            line("    friend constexpr bool operator==(const AlephSelf&, const " .. owner .. "&) { return true; }")
+        else
+            line("    friend constexpr bool operator==(const AlephSelf& left, const " .. owner .. "& right) {")
+            line("        return " .. table.concat(comparisons, "\n            && ") .. ";")
+            line("    }")
         end
         line("};")
         line()

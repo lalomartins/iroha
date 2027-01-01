@@ -115,6 +115,47 @@ private:
 
 inline constexpr Entity Entity::None{};
 
+namespace detail {
+
+template <typename... T>
+struct AlephEqualityFields {};
+
+// Standard container equality can be declared even when comparing its contents would fail.
+template <typename T, typename A>
+auto aleph_equality_fields(std::vector<T, A>*) -> AlephEqualityFields<T>;
+
+template <typename T>
+auto aleph_equality_fields(std::optional<T>*) -> AlephEqualityFields<T>;
+
+template <typename L, typename R>
+auto aleph_equality_fields(std::pair<L, R>*) -> AlephEqualityFields<L, R>;
+
+template <typename K, typename V, typename C, typename A>
+auto aleph_equality_fields(std::map<K, V, C, A>*) -> AlephEqualityFields<K, V>;
+
+template <typename K, typename V, typename C, typename A>
+auto aleph_equality_fields(std::multimap<K, V, C, A>*) -> AlephEqualityFields<K, V>;
+
+template <typename T, typename... Seen>
+consteval bool aleph_payload_comparable() {
+    using Value = std::remove_cv_t<T>;
+    if constexpr ((std::same_as<Value, Seen> || ...)) {
+        // Recursive Payloads can occur through a vector of children.
+        return true;
+    } else if constexpr (requires { aleph_equality_fields(static_cast<Value*>(nullptr)); }) {
+        using Fields = decltype(aleph_equality_fields(static_cast<Value*>(nullptr)));
+        return []<typename... Field>(AlephEqualityFields<Field...>) {
+            return (aleph_payload_comparable<Field, Seen..., Value>() && ...);
+        }(Fields{});
+    } else {
+        return requires(const Value& left, const Value& right) {
+            { left == right } -> std::convertible_to<bool>;
+        };
+    }
+}
+
+}
+
 using ComponentId = std::uint64_t;
 
 template <typename R, typename... Args>

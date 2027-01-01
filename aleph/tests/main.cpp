@@ -1,4 +1,5 @@
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -59,11 +60,48 @@ static_assert(std::is_same_v<decltype(&Entry::absorb),
     bool (Entry::*)(EntryContent) const>);
 static_assert(std::is_same_v<decltype(Entry::create),
     Factory<Entity, std::string, EntryContent>>);
+static_assert(std::equality_comparable<EntryContent>);
+static_assert(std::equality_comparable<aleph::smoke::RecursiveReport>);
+static_assert(std::equality_comparable<aleph::smoke::EmptyReport>);
+static_assert(!std::equality_comparable<aleph::smoke::OpaqueReport>);
+static_assert(!std::equality_comparable<aleph::smoke::OpaqueReports>);
+
+bool verify_payload_equality() {
+    using aleph::reports::DefeatReport;
+    using aleph::smoke::OpaqueReports;
+    using aleph::smoke::RecursiveReport;
+    EntryContent content;
+    content.groups.emplace("intro", 1);
+    auto changed_content = content;
+    if (content != changed_content) return false;
+    changed_content.groups.emplace("intro", 2);
+    if (content == changed_content) return false;
+
+    const RecursiveReport report{.count = 1, .branches = {{.count = 2}}, .report = DefeatReport{3}};
+    auto copy = report;
+    if (report != copy) return false;
+    copy.branches.front().count = 4;
+    if (report == copy) return false;
+
+    const auto entity = Entity::create();
+    entity.add(report);
+    entity.add(OpaqueReports{});
+    int changes = 0;
+    int opaque_changes = 0;
+    entity.observe<RecursiveReport>([&](const StateEvent<RecursiveReport>&) { ++changes; });
+    entity.observe<OpaqueReports>([&](const StateEvent<OpaqueReports>&) { ++opaque_changes; });
+    entity.set(report);
+    entity.set(copy);
+    entity.set(OpaqueReports{});
+    entity.destroy();
+    return changes == 1 && opaque_changes == 1;
+}
 
 int main() {
     if (find_component_definition<Entry::Component>() || is_payload_registered<EntryContent>()) return 1;
     init_iroha();
     init_iroha();
+    if (!verify_payload_equality()) return 1;
 
     const auto catalog = Entity::create();
     if (catalog.add<objects::Catalog>().get<objects::Stamp>()->visits != 1) return 1;

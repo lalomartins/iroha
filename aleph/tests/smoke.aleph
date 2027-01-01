@@ -68,6 +68,22 @@ payload Cache {
     enabled: Bool = true
 }
 
+payload RecursiveReport {
+    count: Int
+    branches: RecursiveReport[]
+    report: reports::DefeatReport?
+}
+
+payload OpaqueReport {
+    name: ::objects::Name
+}
+
+payload OpaqueReports {
+    reports: MultiMap<String, Pair<OpaqueReport, OpaqueReport?[]>>
+}
+
+payload EmptyReport {}
+
 component Entry {
     implement Entry
     implement Counts
