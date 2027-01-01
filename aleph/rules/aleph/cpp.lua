@@ -485,7 +485,7 @@ function main(model)
             end
             line("        } factories;")
         end
-        line("        ::iroha::Component::Lifetime on;")
+        line("        ::iroha::Component::Lifecycle on;")
         line("    };")
         line()
         line("    static void aleph_install(Implementation input);")

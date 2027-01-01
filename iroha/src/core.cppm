@@ -180,7 +180,7 @@ private:
 
 class Component {
 public:
-    struct Lifetime {
+    struct Lifecycle {
         Behavior<void(const Component&)> initialize;
         Behavior<void(const Component&)> destroy;
         Behavior<void(const Component&)> load;
@@ -483,7 +483,7 @@ struct ComponentDefinition {
     Contract behaviors;
     std::vector<RequiredPayload> shared;
     std::vector<RequiredPayload> owned;
-    Component::Lifetime on;
+    Component::Lifecycle on;
     std::vector<TraitImplementation> implements;
 };
 
@@ -816,7 +816,7 @@ struct Definition {
     std::shared_ptr<const void> definition;
     const std::vector<RequiredPayload>* shared;
     const std::vector<RequiredPayload>* owned;
-    const Component::Lifetime* on;
+    const Component::Lifecycle* on;
     const std::vector<TraitImplementation>* traits;
 };
 
@@ -966,7 +966,7 @@ const void* find_component_definition(std::type_index type) {
     return entry == definitions().end() ? nullptr : entry->second.definition.get();
 }
 
-const Component::Lifetime* component_lifetime(std::type_index type) {
+const Component::Lifecycle* component_lifetime(std::type_index type) {
     auto entry = definitions().find(type);
     return entry == definitions().end() ? nullptr : entry->second.on;
 }
