@@ -8,7 +8,8 @@ local builtin_types = {
     Text = "::iroha::Text",
     Entity = "::iroha::Entity",
     Pair = "::std::pair",
-    Map = "::std::map"
+    Map = "::std::map",
+    MultiMap = "::std::multimap"
 }
 
 local reserved = {}
@@ -50,7 +51,7 @@ local function cpp_type(type_ref, payload, local_types)
     local builtin = not type_ref.absolute and builtin_types[name]
     local count = #type_ref.arguments
     if builtin then
-        local arity = (name == "Pair" or name == "Map") and 2 or 0
+        local arity = (name == "Pair" or name == "Map" or name == "MultiMap") and 2 or 0
         if count ~= arity then
             fail(type_ref.locations[1], "type '" .. name .. "' expects " .. arity .. " type arguments")
         end
@@ -110,7 +111,7 @@ local function cpp_default(field)
         or (literal.kind == "boolean" and name == "Bool")
         or ((literal.kind == "integer" or literal.kind == "real") and (name == "Float" or name == "Double"))
         or (literal.kind == "integer" and (name == "Int" or name == "Long"))
-    if (scalar and not matches) or ref.kind == "array" or name == "Map" or name == "Pair" then
+    if (scalar and not matches) or ref.kind == "array" or name == "Map" or name == "MultiMap" or name == "Pair" then
         fail(literal.location, "literal default does not match the field type")
     end
     local expression, braced

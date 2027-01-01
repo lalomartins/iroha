@@ -42,6 +42,7 @@ payload EntryContent {
     calls = 0
     tree_path: String[]
     counts: Map<String, Int>
+    groups: MultiMap<String, Int>
     revision: Long = 5
     stats: EntryStats
     optional_foo: Int?

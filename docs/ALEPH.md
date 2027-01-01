@@ -43,6 +43,7 @@ An imported top-level name takes precedence over a sibling of the same name. In 
 | `Text`, `Entity` | `iroha::Text`, `iroha::Entity` |
 | `Pair<A, B>` | `std::pair<A, B>` |
 | `Map<K, V>` | `std::map<K, V>` |
+| `MultiMap<K, V>` | `std::multimap<K, V>` |
 | `T[]` | `std::vector<T>` in Payloads, `std::span<const T>` in Behavior signatures and Trait Properties |
 | `T?` | `std::optional<T>` |
 

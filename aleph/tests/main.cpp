@@ -25,6 +25,7 @@ static_assert(!std::is_assignable_v<decltype(Entry::content)&, Text>);
 static_assert(std::is_assignable_v<decltype(Entry::unlocked)&, bool>);
 static_assert(std::is_same_v<decltype(EntryContent::tree_path), std::vector<std::string>>);
 static_assert(std::is_same_v<decltype(EntryContent::counts), std::map<std::string, std::int32_t>>);
+static_assert(std::is_same_v<decltype(EntryContent::groups), std::multimap<std::string, std::int32_t>>);
 static_assert(std::is_same_v<decltype(EntryContent::optional_foo), std::optional<std::int32_t>>);
 static_assert(std::is_same_v<decltype(EntryContent::optional_bar), std::optional<std::vector<Text>>>);
 static_assert(std::is_same_v<decltype(EntryContent::optional_qux), std::vector<std::optional<Text>>>);

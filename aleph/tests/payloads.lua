@@ -18,6 +18,7 @@ payload Content {
     locked = false
     name = "Entry\nTitle"
     counts: Map<String, Int>
+    groups: MultiMap<String, Int>
 }
 component Provider {
     implement Entry
@@ -33,6 +34,7 @@ component Provider {
     assert(payload.members[2].type.parts[1] == "Bool" and payload.members[2].default.value == false)
     assert(payload.members[3].default.value == "Entry\nTitle")
     assert(payload.members[4].type.parts[1] == "Map" and #payload.members[4].type.arguments == 2)
+    assert(payload.members[5].type.parts[1] == "MultiMap" and #payload.members[5].type.arguments == 2)
     assert(not component.requirements[1].transient and not component.requirements[1].owned)
     assert(component.requirements[2].transient and component.requirements[2].owned)
     assert(not component.requirements[3].transient and not component.requirements[3].owned)
@@ -40,6 +42,7 @@ component Provider {
     assert(component.members[1].result.parts[1] == "Float")
     local output = cpp(model)
     assert(output:find("::std::vector<::std::string> path{};", 1, true))
+    assert(output:find("::std::multimap<::std::string, ::std::int32_t> groups{};", 1, true))
     assert(output:find("::std::span<const ::std::string> get_path()", 1, true))
     assert(output:find(".owned = {::iroha::require_payload<Content>()}", 1, true))
 
@@ -103,6 +106,8 @@ payload Content {
     rejects("payload P { value: Int = 2147483648 }", "integer default is out of range for Int")
     rejects("payload P { value: Bool = 12 }", "literal default does not match the field type")
     rejects("payload P { value: Map<Int> }", "type 'Map' expects 2 type arguments")
+    rejects("payload P { value: MultiMap<Int> }", "type 'MultiMap' expects 2 type arguments")
+    rejects("payload P { value: MultiMap<String, Int> = \"no\" }", "literal default does not match the field type")
     rejects("payload P { value: P }", "cyclic by-value Payload reference")
     rejects("payload P { value: P? }", "cyclic by-value Payload reference")
     rejects("payload P { value: Int? = \"nope\" }", "literal default does not match the field type")
