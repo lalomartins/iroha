@@ -91,6 +91,18 @@ Hiding a node affects presentation only: its live children, subscriptions and st
 find_node(root, "label").get<SimpleText>()->hide();
 ```
 
+## Dialogs
+
+A `Dialog` wraps one child and starts hidden. Create a reusable Entity with
+`Node{Dialog{.title = title, .is_modal = true, .child = content}}.create()`.
+Call `entity.get<Dialog>()->show()`, `hide()`, or `close()`. Hiding only
+changes visibility. Closing a dialog hides it and emits `DialogClosed`.
+A one-shot dialog destroys its subtree after close listeners run.
+
+`Dialog::popup(title, content)` and `Dialog::modal(title, content)` show
+one-shot dialogs and return their Entities for subscriptions. Qt uses the
+localized window title and honors modality. Keep a Qt Host available when opening a detached popup.
+
 ## Observable state and bindings
 
 The state source of a binding is the Entity holding the Payload, whether that is the current Composite, another UI Entity or an unrelated game object. For example:

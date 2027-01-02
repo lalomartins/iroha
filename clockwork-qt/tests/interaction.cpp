@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <QApplication>
+#include <QDialog>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
@@ -34,6 +35,43 @@ using namespace clockwork::ui;
 
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void verify_dialogs() {
+    QWidget window;
+    clockwork::qt::Host host(window);
+    const auto dialog = Node{Dialog{.title = iroha::TextLiteral{"Reusable"},
+        .child = SimpleText{.text = iroha::TextLiteral{"Body"}}}}.create();
+    const auto child = dialog.children().front();
+    int closes = 0;
+    dialog.listen<DialogClosed>([&](const iroha::Event<DialogClosed>&) { ++closes; });
+    dialog.get<Dialog>()->show();
+    QDialog* native = nullptr;
+    for (auto* candidate : QApplication::topLevelWidgets()) {
+        if (candidate->windowTitle() == "Reusable") native = qobject_cast<QDialog*>(candidate);
+    }
+    check(native && native->isVisible() && !native->isModal() && native->findChild<QLabel*>(),
+        "Reusable dialog did not show its content");
+    dialog.get<Dialog>()->hide();
+    check(!native->isVisible() && closes == 0, "Hiding a dialog dismissed it");
+    dialog.get<Dialog>()->show();
+    native->close();
+    check(closes == 1 && dialog.is_alive() && child.is_alive(), "Native close did not preserve reusable dialog");
+    dialog.destroy_tree();
+
+    const auto modal = Dialog::modal(iroha::TextLiteral{"One shot"}, SimpleText{});
+    const auto modal_child = modal.children().front();
+    bool notified = false;
+    modal.listen<DialogClosed>([&](const iroha::Event<DialogClosed>& event) {
+        notified = event.emitter == modal && modal.is_alive();
+    });
+    native = nullptr;
+    for (auto* candidate : QApplication::topLevelWidgets()) {
+        if (candidate->windowTitle() == "One shot") native = qobject_cast<QDialog*>(candidate);
+    }
+    check(native && native->isModal() && native->isVisible(), "Modal factory did not show a modal popup");
+    native->reject();
+    check(notified && !modal.is_alive() && !modal_child.is_alive(), "One-shot dismissal did not destroy its subtree");
 }
 
 void verify_native_interactions() {
@@ -654,6 +692,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     try {
         verify_native_interactions();
+        verify_dialogs();
         verify_input_events();
         verify_node_presentation();
         verify_native_console();

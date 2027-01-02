@@ -566,6 +566,20 @@ void verify_tabs() {
     check(!header.is_alive() && !header_label.is_alive(), "Owned tab title tree survived destruction");
 }
 
+void verify_dialog_lifetime() {
+    const auto dialog = Dialog::popup(iroha::TextLiteral{"Notice"}, SimpleText{});
+    const auto child = dialog.children().front();
+    bool closed = false;
+    dialog.listen<DialogClosed>([&](const iroha::Event<DialogClosed>& event) {
+        closed = event.emitter == dialog && dialog.is_alive() && child.is_alive();
+    });
+    dialog.get<Dialog>()->hide();
+    check(!closed && dialog.is_alive(), "Hiding a one-shot dialog dismissed it");
+    dialog.get<Dialog>()->close();
+    check(closed && !dialog.is_alive() && !child.is_alive(),
+        "DialogClosed did not precede one-shot subtree destruction");
+}
+
 void verify_navigation_slot() {
     const auto history = iroha::Entity::create();
     const auto item = iroha::Entity::create();
@@ -694,6 +708,7 @@ int main() {
         verify_box();
         verify_tabs();
         verify_navigation_slot();
+        verify_dialog_lifetime();
         verify_layout_sizing();
         verify_node_presentation();
     } catch (const std::exception& error) {

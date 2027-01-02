@@ -17,6 +17,7 @@ module;
 #include <QCheckBox>
 #include <QColor>
 #include <QCursor>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFont>
@@ -493,6 +494,61 @@ Realization render_wrapper(iroha::Entity entity, const RadioGroupView& group, bo
     };
     refresh();
     return {std::move(container), std::move(refresh)};
+}
+
+struct FloatingDialog {
+    QPointer<QDialog> window;
+    std::function<void()> refresh_child;
+
+    ~FloatingDialog() {
+        if (window) {
+            window->hide();
+            window->deleteLater();
+        }
+    }
+};
+
+struct DialogHost {
+    QWidget* window;
+    std::optional<iroha::LocaleConfig> locale;
+};
+
+std::vector<DialogHost> dialog_hosts;
+
+void show_dialog(iroha::Entity entity, const iroha::LocaleConfig& locale, QWidget* parent = nullptr) {
+    auto* state = entity.get<ui::detail::DialogRuntime>();
+    if (!state || !state->shown) return;
+    if (auto current = std::static_pointer_cast<FloatingDialog>(state->realization);
+        current && current->window) return;
+
+    auto rendered = render_wrapper(entity, {}, false, locale);
+    auto window = std::make_unique<QDialog>(parent);
+    auto* layout = new QVBoxLayout(window.get());
+    layout->addWidget(rendered.view.release());
+    auto floating = std::make_shared<FloatingDialog>();
+    floating->refresh_child = std::move(rendered.refresh);
+    const auto refresh = [entity, weak = std::weak_ptr{floating}, locale] {
+        const auto popup = weak.lock();
+        if (!popup || !popup->window) return;
+        const auto* dialog = entity.get<Dialog>();
+        const auto* current = entity.get<ui::detail::DialogRuntime>();
+        if (!dialog || !current) return;
+        popup->window->setWindowTitle(display(dialog->title, locale));
+        popup->window->setModal(dialog->is_modal);
+        popup->refresh_child();
+        if (popup->window) {
+            if (const auto* updated = entity.get<ui::detail::DialogRuntime>())
+                popup->window->setVisible(updated->shown);
+        }
+    };
+    QObject::connect(window.get(), &QDialog::finished, window.get(), [entity] {
+        if (auto* dialog = entity.get<Dialog>()) dialog->close();
+    });
+    const auto observer = entity.listen<NodeChanged>([refresh](const iroha::Event<NodeChanged>&) { refresh(); });
+    QObject::connect(window.get(), &QObject::destroyed, [entity, observer] { entity.unobserve(observer); });
+    floating->window = window.release();
+    state->realization = std::move(floating);
+    refresh();
 }
 
 QString css_color(std::uint32_t argb) {
@@ -1087,6 +1143,12 @@ Realization render_content(const Component& component, const RadioGroupView& gro
 
 Realization render(const Component& component, const iroha::LocaleConfig& locale, const RadioGroupView& group, int fallback_depth) {
     auto entity = component.entity();
+    if (component.get_if<Dialog>()) {
+        show_dialog(entity, locale);
+        auto placeholder = std::make_unique<QWidget>();
+        placeholder->hide();
+        return {std::move(placeholder)};
+    }
     Realization rendered;
     present_node(entity, [&] { rendered = render_content(component, group, fallback_depth, locale); });
     if (!rendered.view) throw std::logic_error("Clockwork node is no longer available");
@@ -1116,9 +1178,21 @@ Host::Host(QWidget& window, std::optional<iroha::LocaleConfig> locale)
     window.setMouseTracking(true);
     window.setFocusPolicy(Qt::StrongFocus);
     input_router_ = std::make_unique<InputRouter>(window, [this] { return root_; });
+    dialog_hosts.push_back({&window, locale_});
+    ui::detail::present_dialog = [](iroha::Entity entity) {
+        if (dialog_hosts.empty()) return;
+        auto* active = QApplication::activeWindow();
+        while (active && active->parentWidget()) active = active->parentWidget();
+        const auto host = std::ranges::find(dialog_hosts, active, &DialogHost::window);
+        const auto& target = host == dialog_hosts.end() ? dialog_hosts.back() : *host;
+        const auto* locale = entity.world().get<iroha::LocaleConfig>();
+        show_dialog(entity, target.locale.value_or(locale ? *locale : iroha::LocaleConfig{}), target.window);
+    };
 }
 
 Host::~Host() {
+    std::erase_if(dialog_hosts, [this](const auto& host) { return host.window == layout_->parentWidget(); });
+    if (dialog_hosts.empty()) ui::detail::present_dialog = nullptr;
     input_router_.reset();
     lifetime_.reset();
     if (root_) iroha::unobserve(root_, observer_);

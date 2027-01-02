@@ -1144,6 +1144,98 @@ struct Box : detail::RequiredComponent {
     }
 };
 
+struct DialogClosed {};
+
+namespace detail {
+struct DialogRuntime {
+    bool shown = false;
+    bool closing = false;
+    std::shared_ptr<void> realization;
+};
+
+inline void (*present_dialog)(iroha::Entity) = nullptr;
+}
+
+struct Dialog : detail::RequiredComponent {
+    std::optional<std::string> node_id;
+    iroha::Text title;
+    bool is_modal = false;
+    bool one_shot = false;
+    detail::SingleChild child;
+    ComponentSubscriptions<Dialog> subscriptions;
+
+    void mount_child(iroha::Entity entity, const std::any& source) {
+        child.realize(entity, source);
+        entity.emplace<detail::DialogRuntime>();
+    }
+
+    void show() const {
+        const auto entity = owner;
+        if (auto* state = entity.get<detail::DialogRuntime>(); state && !state->closing && !state->shown) {
+            state->shown = true;
+            try {
+                if (detail::present_dialog) detail::present_dialog(entity);
+            } catch (...) {
+                if (auto* current = entity.get<detail::DialogRuntime>()) current->shown = false;
+                throw;
+            }
+            detail::node_changed(entity);
+        }
+    }
+
+    void hide() const {
+        const auto entity = owner;
+        if (auto* state = entity.get<detail::DialogRuntime>(); state && std::exchange(state->shown, false)) {
+            detail::node_changed(entity);
+        }
+    }
+
+    void close() const {
+        const auto entity = owner;
+        auto* state = entity.get<detail::DialogRuntime>();
+        if (!state || state->closing) return;
+        const bool destroy = one_shot;
+        state->closing = true;
+        const auto finish = [entity, destroy] {
+            if (destroy) entity.destroy_tree();
+            else if (auto* current = entity.get<detail::DialogRuntime>()) current->closing = false;
+        };
+        try {
+            hide();
+            if (entity.is_alive()) entity.emit(DialogClosed{});
+        } catch (...) {
+            finish();
+            throw;
+        }
+        iroha::after_events(finish);
+    }
+
+    static iroha::Entity popup(iroha::Text title, Component child);
+    static iroha::Entity modal(iroha::Text title, Component child);
+};
+
+namespace detail {
+inline iroha::Entity open_dialog(iroha::Text title, Component child, bool modal) {
+    const auto entity = Node{Dialog{.title = std::move(title), .is_modal = modal,
+        .one_shot = true, .child = std::move(child)}}.create();
+    try {
+        entity.get<Dialog>()->show();
+        return entity;
+    } catch (...) {
+        entity.destroy_tree();
+        throw;
+    }
+}
+}
+
+inline iroha::Entity Dialog::popup(iroha::Text title, Component child) {
+    return detail::open_dialog(std::move(title), std::move(child), false);
+}
+
+inline iroha::Entity Dialog::modal(iroha::Text title, Component child) {
+    return detail::open_dialog(std::move(title), std::move(child), true);
+}
+
 struct Name {
     iroha::Text value;
     bool operator==(const Name&) const = default;

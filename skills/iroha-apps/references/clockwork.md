@@ -12,6 +12,7 @@ Human-facing builder fields take `iroha::Text`. Use a catalog key such as `"inve
 | `Table` | `.headers` is a list of column labels. `.children` contains cells in row-major order. |
 | `Separator` | Divider. |
 | `Box` | One `.child`, `.border_color`, `.background_color` (ARGB), `.border_width`, `.border_radius`. |
+| `Dialog` | One `.child`, `.title` as Text, `.is_modal`, and `.one_shot`. Call `show()`, `hide()`, or `close()` on the live Payload. `Dialog::popup(title, child)` and `Dialog::modal(title, child)` show one-shot dialogs and return their Entities. Listen for `DialogClosed` before one-shot teardown. |
 | `Slot` | Optional initial `.child`. On the realized payload, use `set_child(node)`, `clear()`, `empty()`, or `child()`. Replacing or clearing destroys the old subtree. |
 | `NavigationSlot` | `.history` is an Iroha Entity with `History`. Supply `.routes = {{path, node}, ...}` or `.resolve` taking `const HistoryEntry&` and returning `std::optional<Component>`. Missing or unmatched entries leave the slot empty. |
 | `TabsContainer` | `.children` contains `Tab` nodes. `.selected` is the initial zero-based index, default `0`. Call `select_tab(entity, index)` to set the active tab. Listen for `TabSelected` with `index` and `tab`. |
